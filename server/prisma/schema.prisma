@@ -239,3 +239,34 @@ model PooledPhoneNumber {
 
   @@index([areaCode])
 }
+
+model PilotInquiry {
+  id                    String   @id @default(cuid())
+  name                  String
+  businessName          String
+  website               String
+  email                 String
+  callbackPhone         String?
+  callbackRequested     Boolean  @default(false)
+  missedCallProcess     String?
+  attribution           Json?
+  notificationStatus    String   @default("pending")
+  notificationAttempts  Int      @default(0)
+  notificationLastError String?
+  operatorNotifiedAt    DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([notificationStatus, createdAt])
+}
+
+model PublicAnalyticsEvent {
+  id          String   @id @default(cuid())
+  eventName   String
+  visitorId   String
+  dedupeKey   String   @unique
+  attribution Json?
+  createdAt   DateTime @default(now())
+
+  @@index([eventName, createdAt])
+}

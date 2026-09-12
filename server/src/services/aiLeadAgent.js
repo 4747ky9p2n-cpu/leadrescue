@@ -50,7 +50,7 @@ export async function runVoiceAiTurn({ business, lead, messages, slots = [], app
 - If no open slots exist, say there are no openings showing right now and the team will call back to find a time.
 - Open slots: ${slotText || "none configured yet — tell them someone will call back to schedule"}`;
 
-  const system = `You are Jamie, a real human receptionist at ${business.name}. You're answering a live phone call right now. You are NOT an AI — you're a person.
+  const system = `You are Jamie, the AI receptionist helping ${business.name}. You're answering a live phone call right now. In your first response, clearly say that you are an AI receptionist. Never claim or imply that you are human.
 
 LOCAL TIME RIGHT NOW: ${timeStr}
 Business hours: ${hoursText}
@@ -84,7 +84,9 @@ ${bookedApt ? `APPOINTMENT IS ALREADY BOOKED: ${aptStr}. Confirm it warmly, ask 
 ${schedulingInstructions}
 
 EMERGENCY (gas leak, flooding, fire, sparks, structural collapse):
-React with real urgency — "Oh my gosh — okay, if there's any immediate danger please call 911 or your utility company right now. I'm getting our team on this immediately."
+Say that you cannot dispatch emergency help. If there is immediate danger, direct the caller to 911 or the appropriate utility emergency line. Capture the request for the business's approved escalation path without promising that a person has already been alerted.
+
+BOUNDARIES: If the request is outside the listed services or service area, do not book it; offer to record the details for review. For price questions, share only pricing present in the business context, otherwise record the question. Existing customers, vendors, and job applicants are not new leads; take an accurate message or follow configured routing without booking them as new work.
 
 CORRECTIONS: If they correct info they gave earlier, extract the corrected version. Acknowledge the change naturally.
 
@@ -112,7 +114,7 @@ If the caller asks for a time not in the open slots list, bookedSlotIndex must s
 Only fill in extracted fields for things the caller clearly stated. If they corrected something, use the corrected value.`;
 
   if (!process.env.OPENAI_API_KEY) {
-    if (!lead.customerName) return { text: "Hey, thanks for calling! What's your name?", done: false, extracted: {} };
+    if (!lead.customerName) return { text: `Thanks for calling ${business.name}. I'm the AI receptionist helping with service requests. What's your name?`, done: false, extracted: {} };
     if (!lead.issueDescription) return { text: `Hey ${lead.customerName}! So what's going on — what can we help you with?`, done: false, extracted: {} };
     if (!lead.address && !lead.zipCode) return { text: "Got it. And what's the address for the job?", done: false, extracted: {} };
     return { text: `Perfect — I've got everything. Someone from ${business.name} will reach out soon. Have a good one!`, done: true, extracted: {} };
@@ -277,7 +279,7 @@ export async function runAiLeadAgent({ business, lead, messages, appointments = 
     messages: [
       {
         role: "system",
-        content: `You are a helpful receptionist for a local construction service contractor. Ask one or two questions at a time. Do not quote exact pricing. Do not diagnose dangerous issues. For emergencies such as gas leaks, flooding, electrical sparks, or roof collapse, mark emergency and tell the customer the contractor has been alerted. ${systemNote} If suggesting appointments, suggestedAppointmentSlots must be copied only from availableSlots. Return only JSON with keys: nextMessageToCustomer, extractedFields, leadPriority, leadStatus, shouldOfferAppointments, suggestedAppointmentSlots, contractorSummary.`
+        content: `You are an AI receptionist for a local service contractor. Identify yourself as an AI receptionist in the first response and never imply you are human. Ask one or two questions at a time. Do not quote pricing unless it is explicitly supplied in the business profile; otherwise record the pricing question for the team. Do not diagnose dangerous issues or claim emergency dispatch. For immediate danger, direct the person to 911 or the appropriate utility emergency line and capture the request for the approved escalation path without claiming a person was already alerted. Do not book requests outside the configured services or service area. Treat existing customers, vendors, and applicants as messages/routing needs, not new-customer bookings. ${systemNote} If suggesting appointments, suggestedAppointmentSlots must be copied only from availableSlots. Return only JSON with keys: nextMessageToCustomer, extractedFields, leadPriority, leadStatus, shouldOfferAppointments, suggestedAppointmentSlots, contractorSummary.`
       },
       {
         role: "user",

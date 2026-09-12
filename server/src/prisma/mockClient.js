@@ -67,7 +67,9 @@ const db = {
   messages: [],
   appointments: [],
   webhookLogs: [],
-  authTokens: []
+  authTokens: [],
+  pilotInquiries: [],
+  publicAnalyticsEvents: []
 };
 
 function seedLeads() {
@@ -145,6 +147,7 @@ function matches(record, where = {}) {
       if ("in" in value) return value.in.includes(record[key]);
       if ("notIn" in value) return !value.notIn.includes(record[key]);
       if ("gte" in value) return record[key] >= value.gte;
+      if ("lt" in value) return record[key] < value.lt;
     }
     return record[key] === value;
   });
@@ -377,6 +380,28 @@ export const mockPrisma = {
     create: async ({ data }) => ({ id: id("pool"), releasedAt: now(), ...data }),
     upsert: async ({ create }) => ({ id: id("pool"), releasedAt: now(), ...create }),
     delete: async () => ({})
+  },
+  pilotInquiry: {
+    create: async ({ data }) => {
+      const created = { id: id("inquiry"), notificationStatus: "pending", notificationAttempts: 0, notificationLastError: null, operatorNotifiedAt: null, createdAt: now(), updatedAt: now(), ...data };
+      db.pilotInquiries.push(created);
+      return created;
+    },
+    findMany: async ({ where = {}, orderBy, take } = {}) => sortRecords(db.pilotInquiries.filter((item) => matches(item, where)), orderBy).slice(0, take),
+    update: async ({ where, data }) => {
+      const record = db.pilotInquiries.find((item) => matches(item, where));
+      for (const [key, value] of Object.entries(data)) record[key] = value && typeof value === "object" && "increment" in value ? (record[key] || 0) + value.increment : value;
+      record.updatedAt = now();
+      return record;
+    }
+  },
+  publicAnalyticsEvent: {
+    create: async ({ data }) => {
+      if (db.publicAnalyticsEvents.some((item) => item.dedupeKey === data.dedupeKey)) throw Object.assign(new Error("Unique constraint"), { code: "P2002" });
+      const created = { id: id("event"), createdAt: now(), ...data };
+      db.publicAnalyticsEvents.push(created);
+      return created;
+    }
   },
   $transaction: async (arg) => {
     if (typeof arg === "function") return arg(mockPrisma);

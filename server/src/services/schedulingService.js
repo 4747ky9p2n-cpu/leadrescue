@@ -86,9 +86,9 @@ function dayOfWeekInTz(date, tz) {
 }
 
 // ── Available slots ───────────────────────────────────────────────────────────
-export async function getAvailableSlots(businessId, daysAhead = 10) {
-  const availability = await prisma.businessAvailability.findMany({ where: { businessId } });
-  const booked = await prisma.appointment.findMany({
+export async function getAvailableSlots(businessId, daysAhead = 10, db = prisma) {
+  const availability = await db.businessAvailability.findMany({ where: { businessId } });
+  const booked = await db.appointment.findMany({
     where: { businessId, status: "booked", startAt: { gte: new Date() } }
   });
 
@@ -125,54 +125,34 @@ export async function getAvailableSlots(businessId, daysAhead = 10) {
 
 // ── Book appointment ──────────────────────────────────────────────────────────
 export async function bookAppointment({ businessId, leadId, startAt, notes, force = false, source = "ai" }) {
-  let selected;
   const selectedStart = parseAppointmentStart(startAt);
+  if (Number.isNaN(selectedStart.getTime())) throw new Error("Invalid appointment start time");
 
-  if (force) {
-    const selectedEnd = new Date(selectedStart.getTime() + 60 * 60_000);
-
-    // Even with force=true we must reject overlapping bookings
-    const conflict = await prisma.appointment.findFirst({
-      where: {
-        businessId,
-        status: "booked",
-        AND: [
-          { startAt: { lt: selectedEnd } },
-          { endAt:   { gt: selectedStart } },
-        ],
-      },
-    });
-    if (conflict) {
-      const conflictStr = new Date(conflict.startAt).toLocaleString("en-US", {
-        timeZone: BUSINESS_TZ, weekday: "short", month: "short", day: "numeric",
-        hour: "numeric", minute: "2-digit", hour12: true,
-      });
-      throw new Error(`That time overlaps with an existing appointment at ${conflictStr}. Please choose a different time.`);
+  // PostgreSQL serializable transactions turn the availability read + insert into one
+  // capacity claim. A concurrent claim is aborted and retried against fresh availability.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        let selected;
+        if (force) {
+          const selectedEnd = new Date(selectedStart.getTime() + 60 * 60_000);
+          const conflict = await tx.appointment.findFirst({ where: { businessId, status: "booked", AND: [{ startAt: { lt: selectedEnd } }, { endAt: { gt: selectedStart } }] } });
+          if (conflict) throw new Error("Selected appointment slot is no longer available");
+          selected = { startAt: selectedStart.toISOString(), endAt: selectedEnd.toISOString() };
+        } else {
+          const slots = await getAvailableSlots(businessId, 10, tx);
+          selected = slots.find((slot) => Math.abs(new Date(slot.startAt) - selectedStart) < 60_000);
+          if (!selected) throw new Error("Selected appointment slot is no longer available");
+        }
+        const appointment = await tx.appointment.create({ data: { businessId, leadId, startAt: new Date(selected.startAt), endAt: new Date(selected.endAt), source, notes } });
+        await tx.lead.update({ where: { id: leadId }, data: { status: "appointment_booked", preferredAppointmentTime: selected.startAt } });
+        return appointment;
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      if (error.code === "P2034" && attempt < 2) continue;
+      if (error.code === "P2034") throw new Error("Selected appointment slot is no longer available");
+      throw error;
     }
-
-    selected = { startAt: selectedStart.toISOString(), endAt: selectedEnd.toISOString() };
-  } else {
-    const slots = await getAvailableSlots(businessId);
-    // Lenient match (within 60 s) so minor floating-point differences don't break booking
-    selected = slots.find(s => Math.abs(new Date(s.startAt) - selectedStart) < 60_000);
-    if (!selected) throw new Error("Selected appointment slot is no longer available");
   }
-
-  const appointment = await prisma.appointment.create({
-    data: {
-      businessId,
-      leadId,
-      startAt: new Date(selected.startAt),
-      endAt:   new Date(selected.endAt),
-      source,
-      notes,
-    },
-  });
-
-  await prisma.lead.update({
-    where: { id: leadId },
-    data: { status: "appointment_booked", preferredAppointmentTime: selected.startAt },
-  });
-
-  return appointment;
+  throw new Error("Selected appointment slot is no longer available");
 }

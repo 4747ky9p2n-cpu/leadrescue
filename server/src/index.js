@@ -32,6 +32,8 @@ import { WebSocketServer } from "ws";
 import { handleTwilioVoiceStream, aiVoiceEnabled } from "./services/realtimeVoiceService.js";
 import { handleDemoVoiceStream } from "./services/demoCallService.js";
 import demoCallRoutes from "./routes/demoCallRoutes.js";
+import publicRoutes from "./routes/publicRoutes.js";
+import { startPilotInquiryNotificationScheduler } from "./services/pilotInquiryService.js";
 
 if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = "local-dev-only-secret";
@@ -127,6 +129,7 @@ app.use("/api/business", businessRoutes);
 // Public .ics calendar feed (token in URL, no auth header needed)
 app.use("/api/calendar-feed", businessRoutes);
 app.use("/api/leads", leadRoutes);
+app.use("/api/public", publicRoutes);
 app.use("/api", appointmentRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/webhooks", webhookRoutes);
@@ -169,6 +172,7 @@ server.listen(port, () => {
   console.log(`LeadRescue API running on http://localhost:${port}`);
   startReminderScheduler();
   seedDemoAccount();
+  startPilotInquiryNotificationScheduler();
 });
 
 const voiceWss = aiVoiceEnabled() ? new WebSocketServer({ noServer: true }) : null;

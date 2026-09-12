@@ -18,7 +18,10 @@ const smtpTransport = smtpConfigured
       host: process.env.SMTP_HOST,
       port: Number(process.env.SMTP_PORT || 465),
       secure: Number(process.env.SMTP_PORT || 465) === 465, // 465 = SSL, 587 = STARTTLS
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000
     })
   : null;
 
@@ -161,5 +164,32 @@ export async function sendPasswordResetEmail({ to, name, link }) {
        <p><a href="${link}" style="display:inline-block; background:#2563eb; color:#fff; padding:10px 18px; border-radius:8px; text-decoration:none;">Reset password</a></p>
        <p style="color:#6b7280; font-size:13px;">This link expires in 1 hour.</p>`
     )
+  });
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+export async function sendPilotInquiryNotification(inquiry) {
+  const to = process.env.PILOT_INQUIRY_EMAIL || process.env.OPERATOR_EMAIL || process.env.SMTP_USER;
+  if (!to) throw new Error("PILOT_INQUIRY_EMAIL is not configured");
+  if (!hasEmailConfig()) throw new Error("Email delivery is not configured");
+  const callback = inquiry.callbackRequested && inquiry.callbackPhone
+    ? inquiry.callbackPhone
+    : "No callback requested";
+  const details = inquiry.missedCallProcess || "Not provided";
+  const text = `New LeadRescue pilot inquiry\n\nName: ${inquiry.name}\nBusiness: ${inquiry.businessName}\nWebsite: ${inquiry.website}\nEmail: ${inquiry.email}\nCallback: ${callback}\n\nCurrent missed-call process:\n${details}`;
+  return deliver({
+    to,
+    subject: `Pilot inquiry — ${inquiry.businessName}`,
+    logLine: `Pilot inquiry ${inquiry.id} saved; operator notification requires configured email delivery.`,
+    text,
+    html: layout("New pilot inquiry", `<p><strong>Name:</strong> ${escapeHtml(inquiry.name)}</p><p><strong>Business:</strong> ${escapeHtml(inquiry.businessName)}</p><p><strong>Website:</strong> ${escapeHtml(inquiry.website)}</p><p><strong>Email:</strong> ${escapeHtml(inquiry.email)}</p><p><strong>Callback:</strong> ${escapeHtml(callback)}</p><p><strong>Current missed-call process:</strong><br>${escapeHtml(details).replaceAll("\n", "<br>")}</p>`),
   });
 }

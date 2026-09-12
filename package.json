@@ -17,5 +17,8 @@
   ],
   "devDependencies": {
     "concurrently": "^8.2.2"
+  },
+  "dependencies": {
+    "googleapis": "^178.0.0"
   }
 }
