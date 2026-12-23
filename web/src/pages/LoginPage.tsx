@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, CheckCircle2, Eye, EyeOff, Megaphone, PhoneMissed, MessageSquareText, ListChecks } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
@@ -151,9 +151,14 @@ export function LoginPage() {
               </div>
 
               <div>
-                <label htmlFor="password" className="label">
-                  {t("login.password")}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="password" className="label">
+                    {t("login.password")}
+                  </label>
+                  <Link to="/forgot-password" className="mb-1.5 text-xs font-semibold text-brand-600 hover:text-brand-700">
+                    {t("login.forgot")}
+                  </Link>
+                </div>
                 <div className="relative">
                   <input
                     id="password"
@@ -197,7 +202,9 @@ export function LoginPage() {
               </button>
             </form>
 
-            <div className="mt-8 rounded-2xl border border-line bg-white p-4 shadow-card">
+            <p className="mt-5 text-center text-xs leading-relaxed text-muted">{t("login.inviteNote")}</p>
+
+            <div className="mt-6 rounded-2xl border border-line bg-white p-4 shadow-card">
               <div className="flex items-start gap-3">
                 <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success">
                   <CheckCircle2 className="h-4 w-4" aria-hidden />

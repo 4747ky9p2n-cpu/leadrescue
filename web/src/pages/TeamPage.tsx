@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Info, ShieldCheck, UserCog, UserRound, UsersRound } from "lucide-react";
-import { api } from "../lib/api";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Check, Copy, Info, MailPlus, ShieldCheck, Trash2, UserCog, UserRound, UsersRound } from "lucide-react";
+import { ApiError, api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { formatDate } from "../lib/format";
-import type { Role, TeamMember } from "../lib/types";
+import type { Role, TeamInvite, TeamInviteCreated, TeamMember } from "../lib/types";
 import { Avatar, EmptyState, ErrorBlock, PageHeader, Spinner, TableSkeleton } from "../components/ui";
 
 const ROLE_STYLES: Record<Role, string> = {
@@ -24,6 +24,7 @@ export function TeamPage() {
   const { t, locale } = useI18n();
   const timeZone = organization?.timezone;
   const isOwner = user?.role === "owner";
+  const canInvite = (user?.role === "owner" || user?.role === "admin") && !organization?.readOnly;
 
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,6 +33,16 @@ export function TeamPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
+
+  const [invites, setInvites] = useState<TeamInvite[]>([]);
+  const [invitesError, setInvitesError] = useState<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"admin" | "employee">("employee");
+  const [inviting, setInviting] = useState(false);
+  const [inviteFormError, setInviteFormError] = useState<string | null>(null);
+  const [inviteResult, setInviteResult] = useState<TeamInviteCreated | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,9 +57,69 @@ export function TeamPage() {
     }
   }, [t]);
 
+  const loadInvites = useCallback(async () => {
+    try {
+      const res = await api<TeamInvite[]>("/team/invites");
+      setInvites(res.data);
+      setInvitesError(null);
+    } catch (err) {
+      setInvitesError(err instanceof Error ? err.message : t("team.invite.error"));
+    }
+  }, [t]);
+
   useEffect(() => {
     void load();
-  }, [load, reloadKey]);
+    if (canInvite) void loadInvites();
+  }, [load, loadInvites, reloadKey, canInvite]);
+
+  const createInvite = async (event: FormEvent) => {
+    event.preventDefault();
+    if (inviting || !inviteEmail.trim()) return;
+    setInviting(true);
+    setInviteFormError(null);
+    setInviteResult(null);
+    setCopied(false);
+    try {
+      const res = await api<TeamInviteCreated>("/team/invites", {
+        method: "POST",
+        body: { email: inviteEmail.trim(), role: inviteRole },
+      });
+      setInviteResult(res.data);
+      setInviteEmail("");
+      await loadInvites();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "EMAIL_TAKEN") setInviteFormError(t("team.invite.emailTaken"));
+      else if (err instanceof ApiError && err.status === 403) setInviteFormError(t("team.invite.forbidden"));
+      else setInviteFormError(err instanceof Error ? err.message : t("team.invite.error"));
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const revokeInvite = async (id: string) => {
+    if (revokingId) return;
+    setRevokingId(id);
+    setInvitesError(null);
+    try {
+      await api(`/team/invites/${id}`, { method: "DELETE" });
+      setInvites((previous) => previous.filter((invite) => invite.id !== id));
+    } catch (err) {
+      setInvitesError(err instanceof Error ? err.message : t("team.invite.error"));
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const copyInviteLink = async () => {
+    if (!inviteResult?.inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(inviteResult.inviteUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard access denied: the user can select the link manually.
+    }
+  };
 
   const counts = useMemo(() => {
     const result: Record<Role, number> = { owner: 0, admin: 0, employee: 0 };
@@ -200,10 +271,134 @@ export function TeamPage() {
         </div>
       )}
 
-      <p className="mt-4 flex items-start gap-2 rounded-xl border border-line bg-white px-4 py-3 text-xs leading-relaxed text-muted">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-        {t("team.inviteNote")}
-      </p>
+      {canInvite ? (
+        <div className="card mt-4 overflow-hidden">
+          <div className="border-b border-line px-5 py-4">
+            <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <MailPlus className="h-4 w-4 text-brand-600" aria-hidden />
+              {t("team.invite.title")}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted">{t("team.invite.subtitle")}</p>
+          </div>
+
+          <form onSubmit={createInvite} className="grid gap-3 px-5 py-4 sm:grid-cols-[1fr_160px_auto] sm:items-end" noValidate>
+            <div>
+              <label htmlFor="invite-email" className="label">
+                {t("team.invite.email")}
+              </label>
+              <input
+                id="invite-email"
+                type="email"
+                required
+                className="input h-10"
+                placeholder="name@unternehmen.de"
+                value={inviteEmail}
+                onChange={(event) => setInviteEmail(event.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="invite-role" className="label">
+                {t("team.invite.role")}
+              </label>
+              <select
+                id="invite-role"
+                className="input h-10"
+                value={inviteRole}
+                onChange={(event) => setInviteRole(event.target.value as "admin" | "employee")}
+              >
+                <option value="employee">{t("layout.role.employee")}</option>
+                {isOwner ? <option value="admin">{t("layout.role.admin")}</option> : null}
+              </select>
+            </div>
+            <button type="submit" className="btn-primary h-10" disabled={inviting || !inviteEmail.trim()}>
+              {inviting ? (
+                <>
+                  <Spinner />
+                  {t("team.invite.submitting")}
+                </>
+              ) : (
+                t("team.invite.submit")
+              )}
+            </button>
+          </form>
+
+          {inviteFormError ? (
+            <p role="alert" className="mx-5 mb-4 rounded-xl bg-danger/10 px-3.5 py-2.5 text-sm text-danger">
+              {inviteFormError}
+            </p>
+          ) : null}
+
+          {inviteResult ? (
+            <div className="mx-5 mb-4 rounded-xl border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink" role="status">
+              {inviteResult.emailSent ? (
+                <p className="flex items-center gap-2 text-success">
+                  <Check className="h-4 w-4 shrink-0" aria-hidden />
+                  {t("team.invite.createdEmail")}
+                </p>
+              ) : (
+                <>
+                  <p className="leading-relaxed">{t("team.invite.createdLink")}</p>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      readOnly
+                      className="input h-9 flex-1 font-mono text-xs"
+                      value={inviteResult.inviteUrl ?? ""}
+                      aria-label={t("team.invite.linkLabel")}
+                      onFocus={(event) => event.currentTarget.select()}
+                    />
+                    <button type="button" className="btn-secondary h-9 shrink-0" onClick={() => void copyInviteLink()}>
+                      {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+                      {copied ? t("team.invite.copied") : t("team.invite.copy")}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : null}
+
+          <div className="border-t border-line px-5 py-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+              {t("team.invite.pending")}
+              {invites.length > 0 ? ` (${invites.length})` : ""}
+            </p>
+            {invitesError ? (
+              <p role="alert" className="mt-2 text-sm text-danger">
+                {invitesError}
+              </p>
+            ) : null}
+            {invites.length === 0 ? (
+              <p className="mt-2 text-sm text-muted">{t("team.invite.none")}</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-line">
+                {invites.map((invite) => (
+                  <li key={invite.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink">{invite.email}</p>
+                      <p className="text-xs text-muted">
+                        {t(`layout.role.${invite.role}`)} · {t("team.invite.expires", { date: formatDate(invite.expiresAt, locale, timeZone) })}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary h-8 px-2.5 text-xs"
+                      disabled={revokingId === invite.id}
+                      onClick={() => void revokeInvite(invite.id)}
+                    >
+                      {revokingId === invite.id ? <Spinner /> : <Trash2 className="h-3.5 w-3.5" aria-hidden />}
+                      {t("team.invite.revoke")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : (
+        <p className="mt-4 flex items-start gap-2 rounded-xl border border-line bg-white px-4 py-3 text-xs leading-relaxed text-muted">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          {t("team.inviteNote")}
+        </p>
+      )}
     </div>
   );
 }

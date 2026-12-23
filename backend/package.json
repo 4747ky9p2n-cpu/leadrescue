@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:smoke": "node scripts/smoke.mjs",
     "test:readonly": "node scripts/check-readonly.mjs",
+    "invite:create": "tsx scripts/create-invite.ts",
     "db:local": "tsx scripts/dev-db.ts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",

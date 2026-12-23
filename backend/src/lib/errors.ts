@@ -36,4 +36,7 @@ export const demoReadOnly = () =>
   new ApiError(403, "DEMO_READ_ONLY", "This demo workspace is read-only. Changes are disabled.");
 
 export const registrationDisabled = () =>
-  new ApiError(403, "REGISTRATION_DISABLED", "Registration is closed.");
+  new ApiError(403, "REGISTRATION_DISABLED", "Registration is closed. An invitation is required.");
+
+export const inviteInvalid = () =>
+  new ApiError(400, "INVITE_INVALID", "This invitation is invalid, used or expired.");

@@ -120,6 +120,7 @@ model Organization {
   locale             String             @default("de")
   country            String             @default("DE")
   notificationPrefs  Json?
+  forwardingNumber   String?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
   deletedAt          DateTime?
@@ -139,6 +140,7 @@ model Organization {
   notifications  Notification[]
   activityLogs   ActivityLog[]
   usageCounters  UsageCounter[]
+  invites        Invite[]
 
   @@index([mode])
 }
@@ -162,6 +164,7 @@ model User {
   notes          LeadNote[]
   notifications  Notification[]
   activityLogs   ActivityLog[]
+  passwordResets PasswordResetToken[]
 
   @@unique([organizationId, email])
   @@index([organizationId, role])
@@ -255,6 +258,7 @@ model Lead {
   aiPriority        Int?
   aiSuggestedAction String?
   aiGeneratedAt     DateTime?
+  optedOutAt        DateTime?
   isDemo            Boolean    @default(true)
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
@@ -374,6 +378,40 @@ model AutomationRun {
 
   @@index([organizationId, state, scheduledAt])
   @@index([organizationId, callId])
+}
+
+/// Sign-up and team invitations. Only the SHA-256 hash of the token is stored.
+model Invite {
+  id               String    @id @default(uuid())
+  kind             String    @default("organization")
+  organizationId   String?
+  email            String
+  role             Role      @default(employee)
+  organizationName String?
+  tokenHash        String    @unique
+  invitedById      String?
+  expiresAt        DateTime
+  acceptedAt       DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, acceptedAt])
+  @@index([email])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model ExcludedNumber {

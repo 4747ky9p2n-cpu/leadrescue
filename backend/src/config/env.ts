@@ -26,7 +26,29 @@ export const env = {
   // Local development keeps both open for tests and the seed script.
   demoReadOnly: (process.env.DEMO_READ_ONLY ?? String(isProduction)) === "true",
   allowRegistration: (process.env.ALLOW_REGISTRATION ?? String(!isProduction)) === "true",
+  // Public base URL of the web app, used for links in emails.
+  webUrl: (process.env.WEB_BASE_URL ?? "http://localhost:3000").replace(/\/+$/, ""),
+  // Email via Resend (simple HTTP API). Without a key, no email is sent.
+  resendApiKey: process.env.RESEND_API_KEY ?? "",
+  emailFrom: process.env.EMAIL_FROM ?? "MissedLead <onboarding@resend.dev>",
+  emailConfigured: Boolean(process.env.RESEND_API_KEY),
+  // Telephony and SMS via Twilio. Without credentials, no call or SMS is handled.
+  twilioAccountSid: process.env.TWILIO_ACCOUNT_SID ?? "",
+  twilioAuthToken: process.env.TWILIO_AUTH_TOKEN ?? "",
   twilioConfigured: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN),
+  // Shared secret for the background worker endpoint that sends delayed messages.
+  cronSecret: process.env.CRON_SECRET ?? "",
+  // Stripe billing. Without keys, billing endpoints answer 409 BILLING_NOT_CONFIGURED.
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY ?? "",
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? "",
+  stripePriceStarter: process.env.STRIPE_PRICE_STARTER ?? "",
+  stripePriceProfessional: process.env.STRIPE_PRICE_PROFESSIONAL ?? "",
+  stripePriceBusiness: process.env.STRIPE_PRICE_BUSINESS ?? "",
+  stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+  // Optional AI suggestions. Without a key, the manual workflow stays unchanged.
+  openaiApiKey: process.env.OPENAI_API_KEY ?? "",
+  openaiModel: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
+  aiConfigured: Boolean(process.env.OPENAI_API_KEY),
 };
 
 if (env.isProduction && env.jwtSecret.startsWith("local-dev")) {

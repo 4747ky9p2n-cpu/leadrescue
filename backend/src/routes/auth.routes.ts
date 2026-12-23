@@ -1,9 +1,12 @@
 import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { authenticate, assertAuthenticated } from "../middleware/auth.js";
-import { badRequest, conflict, notFound, registrationDisabled, tooManyRequests, unauthorized } from "../lib/errors.js";
+import { badRequest, conflict, inviteInvalid, notFound, registrationDisabled, tooManyRequests, unauthorized } from "../lib/errors.js";
+import { sendEmail } from "../lib/email.js";
+import { createInviteToken, findValidInvite, inviteHash, inviteUrl } from "../lib/invites.js";
 import { parseBody } from "../lib/validation.js";
 import { createRefreshToken, hashToken, signAccessToken } from "../lib/security.js";
 import { env } from "../config/env.js";
@@ -84,13 +87,56 @@ const emailSchema = z.string().trim().toLowerCase().email().max(254);
 const passwordSchema = z.string().min(8, "Password must have at least 8 characters.").max(200);
 
 const registerSchema = z.object({
-  organizationName: z.string().trim().min(2).max(120),
+  organizationName: z.string().trim().min(2).max(120).optional(),
   name: z.string().trim().min(2).max(120),
   email: emailSchema,
   password: passwordSchema,
   locale: z.enum(["de", "en"]).default("de"),
   timezone: z.string().trim().min(1).max(64).default("Europe/Berlin"),
+  inviteToken: z.string().min(20).max(200).optional(),
 });
+
+function publicOrganization(organization: {
+  id: string;
+  name: string;
+  plan: string;
+  mode: "demo" | "live";
+  locale: string;
+  timezone: string;
+}) {
+  return {
+    id: organization.id,
+    name: organization.name,
+    plan: organization.plan,
+    mode: organization.mode,
+    readOnly: env.demoReadOnly && organization.mode === "demo",
+    locale: organization.locale,
+    timezone: organization.timezone,
+  };
+}
+
+/** Creates the default templates, automation and subscription for a fresh organization. */
+async function scaffoldOrganization(tx: Prisma.TransactionClient, organizationId: string, locale: string) {
+  await tx.messageTemplate.createMany({
+    data: DEFAULT_TEMPLATES.map((template) => ({ ...template, organizationId })),
+  });
+  const defaultTemplate = await tx.messageTemplate.findFirst({
+    where: { organizationId, language: locale, isDefault: true },
+  });
+  await tx.automation.create({
+    data: {
+      organizationId,
+      name: "Missed-call follow-up",
+      trigger: "call.missed",
+      messageTemplateId: defaultTemplate?.id,
+      enabled: false,
+      status: "needs_configuration",
+      settings: DEFAULT_SETTINGS,
+      workingHours: DEFAULT_WORKING_HOURS,
+    },
+  });
+  await tx.subscription.create({ data: { organizationId, plan: "starter", status: "none" } });
+}
 
 const loginSchema = z.object({
   email: emailSchema,
@@ -136,8 +182,20 @@ async function issueSession(
 }
 
 router.post("/register", async (req, res) => {
-  if (!env.allowRegistration) throw registrationDisabled();
   const body = parseBody(registerSchema, req.body);
+  // Open registration can be closed while invitations still allow a new organization.
+  const invite = body.inviteToken ? await findValidInvite(body.inviteToken, "organization") : null;
+  if (body.inviteToken && !invite) throw inviteInvalid();
+  if (!invite && !env.allowRegistration) throw registrationDisabled();
+
+  const organizationName = body.organizationName ?? invite?.organizationName ?? "";
+  if (organizationName.length < 2) {
+    throw badRequest("Invalid request body.", { organizationName: ["Required"] });
+  }
+  if (invite && invite.email !== body.email) {
+    throw badRequest("This invitation is for a different email address.");
+  }
+
   const throttleRules = registerRules(req);
   await rejectWhenThrottled(res, throttleRules, "Too many registration attempts. Please try again later.");
   // Every valid request counts, including duplicates, so guessing emails stops early.
@@ -151,11 +209,19 @@ router.post("/register", async (req, res) => {
   const passwordHash = await bcrypt.hash(body.password, 12);
 
   const { organization, user } = await prisma.$transaction(async (tx) => {
+    if (invite) {
+      const claimed = await tx.invite.updateMany({
+        where: { id: invite.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+        data: { acceptedAt: new Date() },
+      });
+      if (claimed.count === 0) throw conflict("INVITE_USED", "This invitation was already used.");
+    }
+    // Invited customers get a real workspace (live). Open local registration keeps demo mode.
     const organization = await tx.organization.create({
       data: {
-        name: body.organizationName,
+        name: organizationName,
         email: body.email,
-        mode: "demo",
+        mode: invite ? "live" : "demo",
         plan: "starter",
         subscriptionStatus: "none",
         locale: body.locale,
@@ -169,35 +235,17 @@ router.post("/register", async (req, res) => {
         email: body.email,
         role: "owner",
         passwordHash,
+        emailVerified: Boolean(invite),
       },
     });
-    await tx.messageTemplate.createMany({
-      data: DEFAULT_TEMPLATES.map((template) => ({ ...template, organizationId: organization.id })),
-    });
-    const defaultTemplate = await tx.messageTemplate.findFirst({
-      where: { organizationId: organization.id, language: body.locale, isDefault: true },
-    });
-    await tx.automation.create({
-      data: {
-        organizationId: organization.id,
-        name: "Missed-call follow-up",
-        trigger: "call.missed",
-        messageTemplateId: defaultTemplate?.id,
-        enabled: false,
-        status: "needs_configuration",
-        settings: DEFAULT_SETTINGS,
-        workingHours: DEFAULT_WORKING_HOURS,
-      },
-    });
-    await tx.subscription.create({
-      data: { organizationId: organization.id, plan: "starter", status: "none" },
-    });
+    await scaffoldOrganization(tx, organization.id, body.locale);
     await logActivity(tx, {
       organizationId: organization.id,
       userId: user.id,
       action: "organization.created",
       entityType: "organization",
       entityId: organization.id,
+      metadata: { via: invite ? "invite" : "registration" },
     });
     return { organization, user };
   });
@@ -205,20 +253,189 @@ router.post("/register", async (req, res) => {
   const tokens = await issueSession(user, req.header("user-agent"));
 
   res.status(201).json({
+    data: { user: publicUser(user), organization: publicOrganization(organization), ...tokens },
+    meta: { mode: organization.mode, demo: organization.mode === "demo" },
+  });
+});
+
+/* --------------------------- Password reset ------------------------------ */
+
+router.post("/password/forgot", async (req, res) => {
+  const body = parseBody(z.object({ email: emailSchema }), req.body);
+  const rules: ThrottleRule[] = [{ key: `password-forgot:ip:${clientIp(req)}`, limit: 10, windowMs: FIFTEEN_MINUTES }];
+  await rejectWhenThrottled(res, rules, "Too many requests. Please try again later.");
+  await recordThrottle(rules);
+
+  const user = await prisma.user.findUnique({
+    where: { email: body.email },
+    include: { organization: { select: { deletedAt: true } } },
+  });
+  if (user && user.isActive && !user.organization.deletedAt) {
+    const { token, hash } = createInviteToken();
+    const expiresAt = new Date(Date.now() + ONE_HOUR);
+    await prisma.$transaction([
+      // Only the newest reset link stays valid.
+      prisma.passwordResetToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } }),
+      prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash: hash, expiresAt } }),
+    ]);
+    const link = `${env.webUrl}/reset-password?token=${token}`;
+    const result = await sendEmail({
+      to: user.email,
+      subject: "MissedLead: Passwort zurücksetzen",
+      text: `Guten Tag,\n\nhier können Sie Ihr Passwort zurücksetzen. Der Link ist 1 Stunde gültig:\n${link}\n\nWenn Sie das nicht angefordert haben, ignorieren Sie diese E-Mail.`,
+    });
+    // Local development only: without email provider, print the link to the server console.
+    if (!result.sent && !env.isProduction) console.log(`[email] password reset link (dev only): ${link}`);
+  }
+
+  // Same answer for known and unknown emails to avoid account enumeration.
+  res.status(202).json({
+    data: { message: "If an account exists for this email, a reset link was sent." },
+    meta: { emailConfigured: env.emailConfigured },
+  });
+});
+
+router.post("/password/reset", async (req, res) => {
+  const body = parseBody(z.object({ token: z.string().min(20).max(200), newPassword: passwordSchema }), req.body);
+  const rules: ThrottleRule[] = [{ key: `password-reset:ip:${clientIp(req)}`, limit: 10, windowMs: FIFTEEN_MINUTES }];
+  await rejectWhenThrottled(res, rules, "Too many requests. Please try again later.");
+  await recordThrottle(rules);
+
+  const record = await prisma.passwordResetToken.findUnique({
+    where: { tokenHash: inviteHash(body.token) },
+    include: { user: { include: { organization: { select: { deletedAt: true } } } } },
+  });
+  if (
+    !record ||
+    record.usedAt ||
+    record.expiresAt <= new Date() ||
+    !record.user.isActive ||
+    record.user.organization.deletedAt
+  ) {
+    throw badRequest("This reset link is invalid or expired.");
+  }
+
+  const passwordHash = await bcrypt.hash(body.newPassword, 12);
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: record.userId }, data: { passwordHash } }),
+    prisma.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
+    // A reset signs out every existing session.
+    prisma.session.updateMany({ where: { userId: record.userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+  ]);
+  await logActivity(prisma, {
+    organizationId: record.user.organizationId,
+    userId: record.userId,
+    action: "user.password_reset",
+    entityType: "user",
+    entityId: record.userId,
+  });
+  res.status(204).end();
+});
+
+/* ------------------------------- Invites --------------------------------- */
+
+router.get("/invites/:token", async (req, res) => {
+  const invite = await findValidInvite(String(req.params.token));
+  if (!invite) throw inviteInvalid();
+  res.json({
     data: {
-      user: publicUser(user),
-      organization: {
-        id: organization.id,
-        name: organization.name,
-        plan: organization.plan,
-        mode: organization.mode,
-        readOnly: env.demoReadOnly && organization.mode === "demo",
-        locale: organization.locale,
-        timezone: organization.timezone,
-      },
-      ...tokens,
+      kind: invite.kind,
+      email: invite.email,
+      role: invite.role,
+      organizationName: invite.organization?.name ?? invite.organizationName ?? null,
+      expiresAt: invite.expiresAt,
     },
-    meta: { mode: organization.mode, demo: true },
+  });
+});
+
+const inviteAcceptSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  password: passwordSchema,
+  organizationName: z.string().trim().min(2).max(120).optional(),
+  locale: z.enum(["de", "en"]).default("de"),
+  timezone: z.string().trim().min(1).max(64).default("Europe/Berlin"),
+});
+
+router.post("/invites/:token/accept", async (req, res) => {
+  const invite = await findValidInvite(String(req.params.token));
+  if (!invite) throw inviteInvalid();
+  const body = parseBody(inviteAcceptSchema, req.body);
+  const rules: ThrottleRule[] = [{ key: `invite-accept:ip:${clientIp(req)}`, limit: 10, windowMs: FIFTEEN_MINUTES }];
+  await rejectWhenThrottled(res, rules, "Too many requests. Please try again later.");
+  await recordThrottle(rules);
+
+  const existing = await prisma.user.findUnique({ where: { email: invite.email } });
+  if (existing) {
+    throw conflict("EMAIL_TAKEN", "An account with this email already exists. Sign in instead.");
+  }
+
+  const passwordHash = await bcrypt.hash(body.password, 12);
+  const { organization, user } = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.invite.updateMany({
+      where: { id: invite.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { acceptedAt: new Date() },
+    });
+    if (claimed.count === 0) throw conflict("INVITE_USED", "This invitation was already used.");
+
+    if (invite.kind === "team" && invite.organizationId) {
+      const organization = await tx.organization.findUniqueOrThrow({ where: { id: invite.organizationId } });
+      const user = await tx.user.create({
+        data: {
+          organizationId: organization.id,
+          name: body.name,
+          email: invite.email,
+          role: invite.role,
+          passwordHash,
+          emailVerified: true,
+        },
+      });
+      await logActivity(tx, {
+        organizationId: organization.id,
+        userId: user.id,
+        action: "team.invite_accepted",
+        entityType: "user",
+        entityId: user.id,
+      });
+      return { organization, user };
+    }
+
+    const organization = await tx.organization.create({
+      data: {
+        name: body.organizationName ?? invite.organizationName ?? "Mein Betrieb",
+        email: invite.email,
+        mode: "live",
+        plan: "starter",
+        subscriptionStatus: "none",
+        locale: body.locale,
+        timezone: body.timezone,
+      },
+    });
+    const user = await tx.user.create({
+      data: {
+        organizationId: organization.id,
+        name: body.name,
+        email: invite.email,
+        role: "owner",
+        passwordHash,
+        emailVerified: true,
+      },
+    });
+    await scaffoldOrganization(tx, organization.id, body.locale);
+    await logActivity(tx, {
+      organizationId: organization.id,
+      userId: user.id,
+      action: "organization.created",
+      entityType: "organization",
+      entityId: organization.id,
+      metadata: { via: "invite" },
+    });
+    return { organization, user };
+  });
+
+  const tokens = await issueSession(user, req.header("user-agent"));
+  res.status(201).json({
+    data: { user: publicUser(user), organization: publicOrganization(organization), ...tokens },
+    meta: { mode: organization.mode, demo: organization.mode === "demo" },
   });
 });
 
@@ -246,15 +463,7 @@ router.post("/login", async (req, res) => {
   res.json({
     data: {
       user: publicUser(user),
-      organization: {
-        id: user.organization.id,
-        name: user.organization.name,
-        plan: user.organization.plan,
-        mode: user.organization.mode,
-        readOnly: env.demoReadOnly && user.organization.mode === "demo",
-        locale: user.organization.locale,
-        timezone: user.organization.timezone,
-      },
+      organization: publicOrganization(user.organization),
       ...tokens,
     },
     meta: { mode: user.organization.mode, demo: user.organization.mode === "demo" },

@@ -36,6 +36,7 @@ export interface PageMeta {
   demo?: boolean;
   statusCounts?: Record<string, number>;
   hasMore?: boolean;
+  emailConfigured?: boolean;
 }
 
 export interface ApiEnvelope<T> {
@@ -50,6 +51,19 @@ export interface TeamMember {
   role: Role;
   createdAt: string;
   assignedLeads: number;
+}
+
+export interface TeamInvite {
+  id: string;
+  email: string;
+  role: Role;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface TeamInviteCreated extends TeamInvite {
+  emailSent: boolean;
+  inviteUrl?: string;
 }
 
 export interface CallLeadRef {

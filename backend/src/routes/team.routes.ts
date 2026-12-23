@@ -2,9 +2,12 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { authenticate, assertAuthenticated, requireRole, responseMeta } from "../middleware/auth.js";
-import { badRequest, notFound } from "../lib/errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { parseBody, uuidSchema } from "../lib/validation.js";
 import { logActivity } from "../lib/activity.js";
+import { env } from "../config/env.js";
+import { sendEmail } from "../lib/email.js";
+import { createInviteToken, inviteUrl } from "../lib/invites.js";
 
 const router = Router();
 router.use(authenticate);
@@ -44,6 +47,92 @@ router.get("/", async (req, res) => {
     select: memberSelect,
   });
   res.json({ data: users.map(presentMember), meta: responseMeta(req) });
+});
+
+/* -------------------------------- Invites -------------------------------- */
+
+const inviteSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+  role: z.enum(["admin", "employee"]).default("employee"),
+});
+
+router.get("/invites", requireRole("owner", "admin"), async (req, res) => {
+  const auth = assertAuthenticated(req);
+  const invites = await prisma.invite.findMany({
+    where: { organizationId: auth.organizationId, kind: "team", acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
+  });
+  res.json({ data: invites, meta: responseMeta(req, { emailConfigured: env.emailConfigured }) });
+});
+
+router.post("/invites", requireRole("owner", "admin"), async (req, res) => {
+  const auth = assertAuthenticated(req);
+  const body = parseBody(inviteSchema, req.body);
+  if (body.role === "admin" && auth.role !== "owner") {
+    throw forbidden("Only the owner can invite admins.");
+  }
+  const existingUser = await prisma.user.findUnique({ where: { email: body.email } });
+  if (existingUser) throw conflict("EMAIL_TAKEN", "A user with this email already exists.");
+  const organization = await prisma.organization.findUniqueOrThrow({
+    where: { id: auth.organizationId },
+    select: { name: true },
+  });
+
+  const { token, hash } = createInviteToken();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const invite = await prisma.$transaction(async (tx) => {
+    // Only the newest link for an email stays valid.
+    await tx.invite.updateMany({
+      where: { organizationId: auth.organizationId, email: body.email, acceptedAt: null, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    const created = await tx.invite.create({
+      data: {
+        kind: "team",
+        organizationId: auth.organizationId,
+        email: body.email,
+        role: body.role,
+        tokenHash: hash,
+        invitedById: auth.id,
+        expiresAt,
+      },
+      select: { id: true, email: true, role: true, expiresAt: true, createdAt: true },
+    });
+    await logActivity(tx, {
+      organizationId: auth.organizationId,
+      userId: auth.id,
+      action: "team.invite_created",
+      entityType: "invite",
+      entityId: created.id,
+      metadata: { role: body.role },
+    });
+    return created;
+  });
+
+  const url = inviteUrl(token);
+  const result = await sendEmail({
+    to: body.email,
+    subject: `Einladung zu ${organization.name} auf MissedLead`,
+    text: `Guten Tag,\n\n${auth.name} hat Sie zu ${organization.name} auf MissedLead eingeladen.\n\nKonto erstellen (Link 7 Tage gültig):\n${url}\n\nWenn Sie das nicht erwarten, ignorieren Sie diese E-Mail.`,
+  });
+  // Without an email provider the link is returned once so the inviter can share it directly.
+  res.status(201).json({
+    data: { ...invite, emailSent: result.sent, ...(result.sent ? {} : { inviteUrl: url }) },
+    meta: responseMeta(req, { emailConfigured: env.emailConfigured }),
+  });
+});
+
+router.delete("/invites/:id", requireRole("owner", "admin"), async (req, res) => {
+  const auth = assertAuthenticated(req);
+  const id = String(req.params.id);
+  if (!uuidSchema.safeParse(id).success) throw notFound("Invite not found.");
+  const result = await prisma.invite.updateMany({
+    where: { id, organizationId: auth.organizationId, kind: "team", acceptedAt: null, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  if (result.count === 0) throw notFound("Invite not found.");
+  res.status(204).end();
 });
 
 /** The owner can switch another member between admin and employee. The owner role itself never changes here. */

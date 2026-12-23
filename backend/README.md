@@ -33,8 +33,9 @@ Demo login (password `Demo1234!`):
 
 ## Endpoints (`/api/v1`)
 
-Auth: `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`,
-`GET /auth/me`, `POST /auth/password/change`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`
+Auth: `POST /auth/register` (invite token or open registration), `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`,
+`GET /auth/me`, `POST /auth/password/change`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`,
+`POST /auth/password/forgot`, `POST /auth/password/reset`, `GET /auth/invites/:token`, `POST /auth/invites/:token/accept`
 
 Dashboard: `GET /dashboard/kpis`, `GET /dashboard/charts`, `GET /dashboard/activity`, `GET /dashboard/pending-actions`
 
@@ -48,7 +49,8 @@ Messages: `GET /threads` (q, unread, page, pageSize), `GET /threads/:leadId/mess
 
 Templates: `GET /templates`, `POST /templates`, `PATCH /templates/:id`, `DELETE /templates/:id` (write: owner/admin)
 
-Team: `GET /team`, `PATCH /team/:id` (role `admin` or `employee`, owner only; never the owner's own role)
+Team: `GET /team`, `PATCH /team/:id` (role `admin` or `employee`, owner only; never the owner's own role),
+`GET /team/invites`, `POST /team/invites` (owner/admin; only owner may invite admins), `DELETE /team/invites/:id`
 
 Settings: `GET /settings/company`, `PATCH /settings/company` (owner/admin), `GET /settings/phones`,
 `GET /settings/notifications`, `PATCH /settings/notifications` (owner/admin, stored in `organizations.notificationPrefs`)
@@ -66,7 +68,13 @@ Nothing is stored or sent until a provider is connected (Phase 3).
   `403 DEMO_READ_ONLY`, except signing out and ending one's own other sessions. Changing the shared demo password is
   blocked as well. The web client shows a banner when `organization.readOnly` is true.
 - Registration: with `ALLOW_REGISTRATION=false`, `POST /auth/register` returns `403 REGISTRATION_DISABLED` before any
-  work is done.
+  work is done, unless the request carries a valid organization invite token. Invited organizations start in `live` mode.
+- Onboarding by invitation: `npm run invite:create -- --email owner@kunde.de [--org "Firma GmbH"] [--days 14]` creates an
+  organization invite and prints the sign-up link (`/invite/<token>`). With `RESEND_API_KEY` set, the link is emailed.
+- Team invites: owner/admin create invites in the app; the invited person sets name and password at `/invite/<token>`.
+  Without an email provider configured, the API returns the link once to the inviter (`emailSent: false`, `inviteUrl`).
+- Password reset: `POST /auth/password/forgot` always answers 202 with the same message (no account enumeration) and
+  sends a 1-hour link when email is configured. `POST /auth/password/reset` sets the new password and ends all sessions.
 - Throttling: attempts are counted in the `AuthThrottle` table, so all serverless instances share them. A blocked
   request returns `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header before any password hash is computed.
   - Login: failed logins are counted per account email (limit 5) and per client IP (limit 20) in 15 minute windows.
