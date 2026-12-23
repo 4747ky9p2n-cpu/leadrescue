@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
@@ -8,12 +8,7 @@ import { parseBody } from "../lib/validation.js";
 import { createRefreshToken, hashToken, signAccessToken } from "../lib/security.js";
 import { env } from "../config/env.js";
 import { logActivity } from "../lib/activity.js";
-import {
-  checkLoginThrottle,
-  clearAccountFailures,
-  loginThrottleKeys,
-  recordLoginFailure,
-} from "../lib/login-throttle.js";
+import { clearThrottle, clientIp, FIFTEEN_MINUTES, ONE_HOUR, recordThrottle, throttleRetryAfter, type ThrottleRule } from "../lib/throttle.js";
 
 const router = Router();
 
@@ -52,6 +47,38 @@ const DEFAULT_WORKING_HOURS = {
     sun: null,
   },
 };
+
+const LOGIN_LIMITS = { account: 5, ip: 20 };
+const PASSWORD_LIMITS = { account: 5, ip: 20 };
+const REGISTER_LIMIT_PER_IP = 5;
+
+const loginAccountKey = (email: string) => `login:account:${email}`;
+const passwordAccountKey = (userId: string) => `password-change:account:${userId}`;
+
+function loginRules(req: Request, email: string): ThrottleRule[] {
+  return [
+    { key: loginAccountKey(email), limit: LOGIN_LIMITS.account, windowMs: FIFTEEN_MINUTES },
+    { key: `login:ip:${clientIp(req)}`, limit: LOGIN_LIMITS.ip, windowMs: FIFTEEN_MINUTES },
+  ];
+}
+
+function passwordChangeRules(req: Request, userId: string): ThrottleRule[] {
+  return [
+    { key: passwordAccountKey(userId), limit: PASSWORD_LIMITS.account, windowMs: FIFTEEN_MINUTES },
+    { key: `password-change:ip:${clientIp(req)}`, limit: PASSWORD_LIMITS.ip, windowMs: FIFTEEN_MINUTES },
+  ];
+}
+
+function registerRules(req: Request): ThrottleRule[] {
+  return [{ key: `register:ip:${clientIp(req)}`, limit: REGISTER_LIMIT_PER_IP, windowMs: ONE_HOUR }];
+}
+
+async function rejectWhenThrottled(res: Response, rules: ThrottleRule[], message: string) {
+  const retryAfter = await throttleRetryAfter(rules);
+  if (retryAfter === null) return;
+  res.setHeader("Retry-After", String(retryAfter));
+  throw tooManyRequests(message);
+}
 
 const emailSchema = z.string().trim().toLowerCase().email().max(254);
 const passwordSchema = z.string().min(8, "Password must have at least 8 characters.").max(200);
@@ -110,6 +137,10 @@ async function issueSession(
 
 router.post("/register", async (req, res) => {
   const body = parseBody(registerSchema, req.body);
+  const throttleRules = registerRules(req);
+  await rejectWhenThrottled(res, throttleRules, "Too many registration attempts. Please try again later.");
+  // Every valid request counts, including duplicates, so guessing emails stops early.
+  await recordThrottle(throttleRules);
 
   const existing = await prisma.user.findUnique({ where: { email: body.email } });
   if (existing) {
@@ -191,14 +222,10 @@ router.post("/register", async (req, res) => {
 
 router.post("/login", async (req, res) => {
   const body = parseBody(loginSchema, req.body);
-  const throttleKeys = loginThrottleKeys(req, body.email);
+  const throttleRules = loginRules(req, body.email);
 
   // Reject blocked attempts before hashing the password so guessing stays cheap for us.
-  const retryAfter = await checkLoginThrottle(throttleKeys);
-  if (retryAfter !== null) {
-    res.setHeader("Retry-After", String(retryAfter));
-    throw tooManyRequests("Too many login attempts. Please try again later.");
-  }
+  await rejectWhenThrottled(res, throttleRules, "Too many login attempts. Please try again later.");
 
   const user = await prisma.user.findUnique({
     where: { email: body.email },
@@ -207,12 +234,12 @@ router.post("/login", async (req, res) => {
 
   const passwordOk = user ? await bcrypt.compare(body.password, user.passwordHash) : false;
   if (!user || !passwordOk || !user.isActive || user.organization.deletedAt) {
-    await recordLoginFailure(throttleKeys);
+    await recordThrottle(throttleRules);
     // Same message for unknown email and wrong password to avoid account enumeration.
     throw unauthorized("Invalid email or password.");
   }
 
-  await clearAccountFailures(throttleKeys.account);
+  await clearThrottle(loginAccountKey(body.email));
   const tokens = await issueSession(user, req.header("user-agent"));
   res.json({
     data: {
@@ -316,9 +343,16 @@ router.post("/password/change", authenticate, async (req, res) => {
     z.object({ currentPassword: z.string().min(1).max(200), newPassword: passwordSchema }),
     req.body,
   );
+  const throttleRules = passwordChangeRules(req, auth.id);
+  await rejectWhenThrottled(res, throttleRules, "Too many password attempts. Please try again later.");
+
   const user = await prisma.user.findUniqueOrThrow({ where: { id: auth.id } });
   const ok = await bcrypt.compare(body.currentPassword, user.passwordHash);
-  if (!ok) throw badRequest("Current password is not correct.");
+  if (!ok) {
+    await recordThrottle(throttleRules);
+    throw badRequest("Current password is not correct.");
+  }
+  await clearThrottle(passwordAccountKey(auth.id));
 
   const passwordHash = await bcrypt.hash(body.newPassword, 12);
   await prisma.$transaction([

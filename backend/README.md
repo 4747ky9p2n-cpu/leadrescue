@@ -60,10 +60,13 @@ Nothing is stored or sent until a provider is connected (Phase 3).
 
 ## Security
 
-- Login throttling: failed logins are counted per account email (limit 5) and per client IP (limit 20) in 15 minute
-  windows, stored in the `AuthThrottle` table so all serverless instances share them. A blocked login returns
-  `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header before the password hash is checked. A successful login clears
-  the account counter.
+- Throttling: attempts are counted in the `AuthThrottle` table, so all serverless instances share them. A blocked
+  request returns `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header before any password hash is computed.
+  - Login: failed logins are counted per account email (limit 5) and per client IP (limit 20) in 15 minute windows.
+    A successful login clears the account counter.
+  - Registration: every valid registration request is counted per client IP (limit 5 per hour), including duplicates.
+  - Password change: wrong current passwords are counted per user (limit 5) and per client IP (limit 20) in 15 minute
+    windows. A successful change clears the user counter.
 - Headers: every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
   `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Strict-Transport-Security` and a restrictive
   `Content-Security-Policy`. Responses under `/api/v1/auth` are sent with `Cache-Control: no-store`.

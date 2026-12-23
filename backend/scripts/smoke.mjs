@@ -21,8 +21,12 @@ async function call(method, path, token, body, extraHeaders = {}) {
   let json = null;
   const text = await res.text();
   if (text) { try { json = JSON.parse(text); } catch { json = text; } }
-  return { status: res.status, json };
+  return { status: res.status, json, headers: res.headers };
 }
+
+// Each run uses its own documentation IP addresses so repeated runs stay independent.
+const runOctet = Math.floor(Math.random() * 250) + 1;
+const testIp = (host) => ({ "X-Forwarded-For": `198.51.${runOctet}.${host}` });
 
 const health = await call("GET", "/health");
 check("health 200", health.status === 200);
@@ -131,7 +135,7 @@ const empTemplate = await call("POST", "/api/v1/templates", empToken, { name: "X
 check("employee cannot create template", empTemplate.status === 403);
 
 // Second organization isolation
-const reg = await call("POST", "/api/v1/auth/register", null, { organizationName: "Test Sanitär GmbH", name: "Max Test", email: `max.${Date.now()}@test.example`, password: "Testpassword1" });
+const reg = await call("POST", "/api/v1/auth/register", null, { organizationName: "Test Sanitär GmbH", name: "Max Test", email: `max.${Date.now()}@test.example`, password: "Testpassword1" }, testIp(5));
 check("register 201", reg.status === 201 && reg.json.data.organization.mode === "demo");
 const otherToken = reg.json.data.accessToken;
 const cross = await call("GET", `/api/v1/leads/${lead.id}`, otherToken);
@@ -215,10 +219,6 @@ check(
 const authMeRes = await fetch(BASE + "/api/v1/auth/me", { headers: { Authorization: `Bearer ${token}` } });
 check("auth cache-control no-store", authMeRes.headers.get("cache-control") === "no-store");
 
-// Each run uses its own documentation IP addresses so repeated runs stay independent.
-const runOctet = Math.floor(Math.random() * 250) + 1;
-const testIp = (host) => ({ "X-Forwarded-For": `198.51.${runOctet}.${host}` });
-
 // Per-account limit: 5 failed logins, the next attempt is blocked from any IP.
 const accountIp = testIp(10);
 const throttleEmail = `throttle.${Date.now()}@test.example`;
@@ -259,6 +259,110 @@ check("IP limit blocks even correct credentials from that IP", blockedIpRes.stat
 // The demo login keeps working from another IP.
 const demoAgain = await call("POST", "/api/v1/auth/login", null, { email: "owner@demo.missedlead.de", password: "Demo1234!" }, testIp(30));
 check("demo login still works after throttled attempts", demoAgain.status === 200 && demoAgain.json.data.user.role === "owner");
+
+// Registration limit: 5 successful registrations per IP and hour, the 6th is blocked.
+const regIp = testIp(40);
+const regStatuses = [];
+for (let i = 0; i < 5; i++) {
+  const res = await call(
+    "POST",
+    "/api/v1/auth/register",
+    null,
+    { organizationName: `Limit Test ${i}`, name: "Limit Test", email: `reglimit.${Date.now()}.${i}@test.example`, password: "Testpassword1" },
+    regIp,
+  );
+  regStatuses.push(res.status);
+}
+check("five registrations from one IP return 201", regStatuses.every((s) => s === 201), regStatuses.join(","));
+const regBlocked = await call(
+  "POST",
+  "/api/v1/auth/register",
+  null,
+  { organizationName: "Limit Test 6", name: "Limit Test", email: `reglimit.${Date.now()}.extra@test.example`, password: "Testpassword1" },
+  regIp,
+);
+check(
+  "sixth registration from same IP is blocked with 429 and Retry-After",
+  regBlocked.status === 429 && regBlocked.json?.error?.code === "TOO_MANY_ATTEMPTS" && Number(regBlocked.headers.get("retry-after")) > 0,
+  JSON.stringify(regBlocked.json),
+);
+const regOtherIp = await call(
+  "POST",
+  "/api/v1/auth/register",
+  null,
+  { organizationName: "Limit Test Other", name: "Limit Test", email: `reglimit.${Date.now()}.other@test.example`, password: "Testpassword1" },
+  testIp(41),
+);
+check("registration from another IP still works", regOtherIp.status === 201);
+
+// Password change limit: 5 wrong current passwords per user, the next attempt is blocked.
+const pwUser = await call(
+  "POST",
+  "/api/v1/auth/register",
+  null,
+  { organizationName: "Passwort Test", name: "Passwort Test", email: `pwlimit.${Date.now()}@test.example`, password: "Testpassword1" },
+  testIp(50),
+);
+const pwToken = pwUser.json?.data?.accessToken;
+const pwStatuses = [];
+for (let i = 0; i < 5; i++) {
+  const res = await call(
+    "POST",
+    "/api/v1/auth/password/change",
+    pwToken,
+    { currentPassword: "WrongPassword1", newPassword: "Newpassword2" },
+    testIp(60),
+  );
+  pwStatuses.push(res.status);
+}
+check("five wrong current passwords return 400", pwStatuses.every((s) => s === 400), pwStatuses.join(","));
+const pwBlocked = await call(
+  "POST",
+  "/api/v1/auth/password/change",
+  pwToken,
+  { currentPassword: "WrongPassword1", newPassword: "Newpassword2" },
+  testIp(60),
+);
+check(
+  "sixth password change is blocked with 429 and Retry-After",
+  pwBlocked.status === 429 && pwBlocked.json?.error?.code === "TOO_MANY_ATTEMPTS" && Number(pwBlocked.headers.get("retry-after")) > 0,
+  JSON.stringify(pwBlocked.json),
+);
+const pwOtherIp = await call(
+  "POST",
+  "/api/v1/auth/password/change",
+  pwToken,
+  { currentPassword: "Testpassword1", newPassword: "Newpassword2" },
+  testIp(61),
+);
+check("password limit also holds from another IP for the same user", pwOtherIp.status === 429);
+
+// A normal password change still works and clears the counter.
+const pwUser2 = await call(
+  "POST",
+  "/api/v1/auth/register",
+  null,
+  { organizationName: "Passwort Test 2", name: "Passwort Test", email: `pwok.${Date.now()}@test.example`, password: "Testpassword1" },
+  testIp(51),
+);
+const pwToken2 = pwUser2.json?.data?.accessToken;
+const pwWrongOnce = await call(
+  "POST",
+  "/api/v1/auth/password/change",
+  pwToken2,
+  { currentPassword: "WrongPassword1", newPassword: "Newpassword2" },
+  testIp(62),
+);
+const pwOk = await call(
+  "POST",
+  "/api/v1/auth/password/change",
+  pwToken2,
+  { currentPassword: "Testpassword1", newPassword: "Newpassword2" },
+  testIp(62),
+);
+check("password change with correct current password returns 204", pwWrongOnce.status === 400 && pwOk.status === 204, `${pwWrongOnce.status},${pwOk.status}`);
+const pwLogin = await call("POST", "/api/v1/auth/login", null, { email: pwUser2.json.data.user.email, password: "Newpassword2" }, testIp(63));
+check("login with the new password works", pwLogin.status === 200);
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
