@@ -5,6 +5,7 @@
 import { env } from "../config/env.js";
 import { prisma } from "./prisma.js";
 import { analyzeCustomerRequest } from "./ai.js";
+import { decryptSecret } from "./secrets.js";
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly openid email";
 
@@ -19,11 +20,11 @@ export function googleOAuthUrl(state: string): string {
     include_granted_scopes: "true",
     state,
   });
-  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+  return `${env.googleAuthBase}/o/oauth2/v2/auth?${params.toString()}`;
 }
 
 export async function exchangeGoogleCode(code: string): Promise<{ refreshToken: string; email: string | null }> {
-  const res = await fetch("https://oauth2.googleapis.com/token", {
+  const res = await fetch(`${env.googleOAuthBase}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -51,7 +52,7 @@ export async function exchangeGoogleCode(code: string): Promise<{ refreshToken: 
   }
   if (!email) {
     try {
-      const info = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      const info = await fetch(`${env.googleOpenIdBase}/v1/userinfo`, {
         headers: { Authorization: `Bearer ${json.access_token}` },
       });
       if (info.ok) {
@@ -69,7 +70,7 @@ export async function exchangeGoogleCode(code: string): Promise<{ refreshToken: 
 }
 
 async function accessTokenFor(refreshToken: string): Promise<string> {
-  const res = await fetch("https://oauth2.googleapis.com/token", {
+  const res = await fetch(`${env.googleOAuthBase}/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -137,7 +138,7 @@ function extractText(payload: GmailPayload | undefined): string {
 }
 
 async function gmailFetch(accessToken: string, path: string): Promise<unknown> {
-  const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, {
+  const res = await fetch(`${env.googleApiBase}/gmail/v1/users/me/${path}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) throw new Error(`Gmail request failed (${res.status}).`);
@@ -153,7 +154,7 @@ export async function syncGoogleIntegration(integrationId: string): Promise<{ fe
   if (!integration || integration.provider !== "google" || integration.organization.deletedAt || integration.organization.mode !== "live") {
     return { fetched: 0, created: 0, analyzed: 0 };
   }
-  const accessToken = await accessTokenFor(integration.refreshToken);
+  const accessToken = await accessTokenFor(decryptSecret(integration.refreshToken));
   const query = `in:inbox -from:me newer_than:7d${integration.accountEmail ? ` -from:${integration.accountEmail}` : ""}`;
   const list = (await gmailFetch(accessToken, `messages?maxResults=10&q=${encodeURIComponent(query)}`)) as { messages?: { id: string }[] };
   const messages = list.messages ?? [];

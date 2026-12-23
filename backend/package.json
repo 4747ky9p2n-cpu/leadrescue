@@ -16,6 +16,7 @@
     "test:readonly": "node scripts/check-readonly.mjs",
     "test:telephony": "node scripts/check-telephony.mjs",
     "test:billing": "node scripts/check-billing.mjs",
+    "test:trial": "node scripts/check-trial-requests.mjs",
     "invite:create": "tsx scripts/create-invite.ts",
     "phone:connect": "tsx scripts/connect-phone.ts",
     "db:local": "tsx scripts/dev-db.ts",

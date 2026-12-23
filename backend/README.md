@@ -149,6 +149,9 @@ Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO
   and priority from redacted text) and assign them to team members. The scheduler endpoint syncs connected inboxes
   every few minutes; `/requests` lists, assigns and updates them (`PATCH /requests/:id`). Without Google credentials the
   connect button reports that Google is not configured. Inbound SMS requests need a connected Twilio number first.
+  The Google refresh token is stored encrypted (AES-256-GCM, `v1:` format) via `src/lib/secrets.ts`. Set
+  `TOKEN_ENCRYPTION_KEY` (32 random bytes as hex or base64, e.g. `openssl rand -hex 32`) in production; without it a key
+  derived from `JWT_SECRET` is used. Changing the key requires reconnecting the Google account.
 - `/auth/me` returns `features: { ai, billing, email, telephony }` so the web UI only offers controls that work on this server.
 
 ## Deployment (Vercel + Neon)
@@ -172,7 +175,8 @@ The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) fro
 - `npm run test:readonly` – starts its own backend on port 4199 with `NODE_ENV=production` defaults and checks read-only demo data and closed registration (needs local Postgres with seeded demo data)
 - `npm run test:telephony` – starts its own backend on port 4198 with a local mock Twilio API and checks webhooks, signatures, idempotency, STOP, rate limit, quiet hours, delay and manual SMS (needs local Postgres; no real SMS is sent)
 - `npm run test:billing` – starts its own backend on port 4197 with local mock Stripe and OpenAI APIs and checks analytics, checkout/portal, Stripe webhooks, subscription sync and AI suggestion redaction (needs local Postgres; no real payment or AI call is made)
+- `npm run test:trial` – starts its own backend on port 4196 with local mock Google/Gmail, Stripe and OpenAI APIs and checks one trial per business, `402 TRIAL_EXPIRED` write locks, encrypted Google refresh token, mail sync, request assignment and status changes (needs local Postgres; no real external call is made)
 - `npm run invite:create -- --email … --org …` – organization invite link; `npm run phone:connect -- --email … --number …` – connect a Twilio number
 - `npm run db:purge -- --days 30` – permanently removes organizations soft-deleted more than N days ago and old auth rows
-- CI: `.github/workflows/ci.yml` runs both typechecks, both builds and all three API tests against PostgreSQL on every push
+- CI: `.github/workflows/ci.yml` runs both typechecks, both builds and all four API tests against PostgreSQL on every push
 - Privacy and retention: see [../docs/DSGVO.md](../docs/DSGVO.md). Request logs contain method, path, status and duration only.

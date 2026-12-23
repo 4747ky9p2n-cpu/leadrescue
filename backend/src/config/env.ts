@@ -63,6 +63,13 @@ export const env = {
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
   googleRedirectUri: process.env.GOOGLE_REDIRECT_URI ?? `${webhookBase}/api/v1/integrations/google/callback`,
   googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+  // Overridable for tests with a local mock (never set in production).
+  googleAuthBase: (process.env.GOOGLE_AUTH_BASE_URL ?? "https://accounts.google.com").replace(/\/+$/, ""),
+  googleOAuthBase: (process.env.GOOGLE_OAUTH_BASE_URL ?? "https://oauth2.googleapis.com").replace(/\/+$/, ""),
+  googleOpenIdBase: (process.env.GOOGLE_OPENID_BASE_URL ?? "https://openidconnect.googleapis.com").replace(/\/+$/, ""),
+  googleApiBase: (process.env.GOOGLE_API_BASE_URL ?? "https://gmail.googleapis.com").replace(/\/+$/, ""),
+  // Optional key for token encryption at rest; falls back to a key derived from JWT_SECRET.
+  tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY ?? "",
 };
 
 if (env.isProduction && env.jwtSecret.startsWith("local-dev")) {

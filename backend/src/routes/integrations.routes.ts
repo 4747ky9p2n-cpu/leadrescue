@@ -12,6 +12,7 @@ import { ApiError, badRequest, conflict, forbidden } from "../lib/errors.js";
 import { parseBody } from "../lib/validation.js";
 import { logActivity } from "../lib/activity.js";
 import { exchangeGoogleCode, googleOAuthUrl, syncGoogleIntegration } from "../lib/google.js";
+import { encryptSecret } from "../lib/secrets.js";
 
 const router = Router();
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -55,16 +56,18 @@ router.get("/google/callback", async (req, res) => {
     ]);
     if (!organization || organization.mode !== "live" || !user || (user.role !== "owner" && user.role !== "admin")) return back("error");
     const token = await exchangeGoogleCode(code);
+    // The refresh token is stored encrypted (AES-256-GCM), never in plain text.
+    const encryptedRefreshToken = encryptSecret(token.refreshToken);
     await prisma.integration.upsert({
       where: { organizationId_provider: { organizationId: organization.id, provider: "google" } },
       create: {
         organizationId: organization.id,
         provider: "google",
         accountEmail: token.email,
-        refreshToken: token.refreshToken,
+        refreshToken: encryptedRefreshToken,
         connectedById: user.id,
       },
-      update: { accountEmail: token.email, refreshToken: token.refreshToken, connectedById: user.id, lastSyncedAt: null },
+      update: { accountEmail: token.email, refreshToken: encryptedRefreshToken, connectedById: user.id, lastSyncedAt: null },
     });
     await logActivity(prisma, {
       organizationId: organization.id,

@@ -63,6 +63,7 @@ jobs:
           npm run test:readonly
           npm run test:telephony
           npm run test:billing
+          npm run test:trial
       - name: Show backend log on failure
         if: failure()
         run: cat /tmp/backend.log
