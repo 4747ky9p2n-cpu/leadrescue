@@ -35,6 +35,11 @@ export const env = {
   // Telephony and SMS via Twilio. Without credentials, no call or SMS is handled.
   twilioAccountSid: process.env.TWILIO_ACCOUNT_SID ?? "",
   twilioAuthToken: process.env.TWILIO_AUTH_TOKEN ?? "",
+  twilioMessagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID ?? "",
+  // Base URL for the Twilio REST API (override only for tests with a local mock).
+  twilioApiBase: (process.env.TWILIO_API_BASE_URL ?? "https://api.twilio.com").replace(/\/+$/, ""),
+  // Public base URL of this API for Twilio status callbacks, e.g. https://missedlead-api.vercel.app
+  webhookBaseUrl: (process.env.WEBHOOK_BASE_URL ?? "").replace(/\/+$/, ""),
   twilioConfigured: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN),
   // Shared secret for the background worker endpoint that sends delayed messages.
   cronSecret: process.env.CRON_SECRET ?? "",

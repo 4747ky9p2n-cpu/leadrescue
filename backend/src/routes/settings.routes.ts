@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { authenticate, assertAuthenticated, requireRole, responseMeta } from "../middleware/auth.js";
-import { parseBody } from "../lib/validation.js";
+import { normalizePhone, parseBody } from "../lib/validation.js";
 import { badRequest } from "../lib/errors.js";
 import { logActivity } from "../lib/activity.js";
 
@@ -29,6 +29,7 @@ function presentCompany(org: {
   country: string;
   plan: string;
   mode: string;
+  forwardingNumber: string | null;
 }) {
   return {
     id: org.id,
@@ -39,6 +40,7 @@ function presentCompany(org: {
     country: org.country,
     plan: org.plan,
     mode: org.mode,
+    forwardingNumber: org.forwardingNumber,
   };
 }
 
@@ -54,6 +56,8 @@ const companySchema = z
     email: z.string().trim().toLowerCase().email().max(254).optional(),
     timezone: z.string().trim().min(1).max(64).optional(),
     locale: z.enum(["de", "en"]).optional(),
+    // Team phone that receives forwarded calls. Empty string or null removes it.
+    forwardingNumber: z.string().trim().max(32).nullable().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update." });
 
@@ -62,15 +66,25 @@ router.patch("/company", requireRole("owner", "admin"), async (req, res) => {
   const body = parseBody(companySchema, req.body);
   if (body.timezone) assertTimezone(body.timezone);
 
+  const data: { name?: string; email?: string; timezone?: string; locale?: "de" | "en"; forwardingNumber?: string | null } = {
+    ...(body.name !== undefined ? { name: body.name } : {}),
+    ...(body.email !== undefined ? { email: body.email } : {}),
+    ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
+    ...(body.locale !== undefined ? { locale: body.locale } : {}),
+  };
+  if (body.forwardingNumber !== undefined) {
+    data.forwardingNumber = body.forwardingNumber ? normalizePhone(body.forwardingNumber) : null;
+  }
+
   const org = await prisma.$transaction(async (tx) => {
-    const org = await tx.organization.update({ where: { id: auth.organizationId }, data: body });
+    const org = await tx.organization.update({ where: { id: auth.organizationId }, data });
     await logActivity(tx, {
       organizationId: auth.organizationId,
       userId: auth.id,
       action: "settings.company_updated",
       entityType: "organization",
       entityId: org.id,
-      metadata: { fields: Object.keys(body) },
+      metadata: { fields: Object.keys(data) },
     });
     return org;
   });

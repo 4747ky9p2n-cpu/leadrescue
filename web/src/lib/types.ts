@@ -225,6 +225,31 @@ export interface CompanySettings {
   country: string;
   plan: string;
   mode: OrgMode;
+  forwardingNumber?: string | null;
+}
+
+export type AutomationStatus = "active" | "paused" | "needs_configuration" | "error";
+
+export interface AutomationSettings {
+  delaySeconds: number;
+  duplicatePrevention: boolean;
+  maxMessagesPerNumberPerDay: number;
+  quietHours: { enabled: boolean; start: string; end: string };
+  respondOutsideWorkingHours: boolean;
+}
+
+export interface Automation {
+  id: string;
+  name: string;
+  trigger: string;
+  enabled: boolean;
+  status: AutomationStatus;
+  messageTemplateId: string | null;
+  settings: AutomationSettings;
+  workingHours: { timezone?: string; days?: Record<string, { open: string; close: string } | null> } | null;
+  requirements: { twilioConfigured: boolean; phoneConnected: boolean; templateSelected: boolean };
+  lastRunAt: string | null;
+  updatedAt: string;
 }
 
 export type PhoneConnectionStatus = "demo" | "pending" | "connected" | "error";

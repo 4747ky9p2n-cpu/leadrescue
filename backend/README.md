@@ -52,15 +52,40 @@ Templates: `GET /templates`, `POST /templates`, `PATCH /templates/:id`, `DELETE 
 Team: `GET /team`, `PATCH /team/:id` (role `admin` or `employee`, owner only; never the owner's own role),
 `GET /team/invites`, `POST /team/invites` (owner/admin; only owner may invite admins), `DELETE /team/invites/:id`
 
-Settings: `GET /settings/company`, `PATCH /settings/company` (owner/admin), `GET /settings/phones`,
+Settings: `GET /settings/company`, `PATCH /settings/company` (owner/admin; includes `forwardingNumber`), `GET /settings/phones`,
 `GET /settings/notifications`, `PATCH /settings/notifications` (owner/admin, stored in `organizations.notificationPrefs`)
+
+Automations: `GET /automations`, `PATCH /automations/:id` (owner/admin: template, delay 0–300 s, daily limit per number,
+quiet hours, working-hours switch, enabled)
+
+Internal: `POST /api/v1/internal/cron` (header `X-Cron-Secret`; sends due automation runs and cleans expired auth rows)
+
+Twilio webhooks (signature required, no JWT): `POST /webhooks/twilio/voice`, `POST /webhooks/twilio/voice-status`,
+`POST /webhooks/twilio/message`, `POST /webhooks/twilio/message-status`
 
 `GET /auth/sessions` returns the active refresh sessions of the caller (`current: true` marks the calling session).
 
 All list responses and single objects include `meta.mode` (`demo` or `live`) so the UI can label sample data.
 
-Sending a message in Phase 1 returns `409 MESSAGING_NOT_CONFIGURED` (demo mode) or `409 PROVIDER_NOT_CONFIGURED`.
-Nothing is stored or sent until a provider is connected (Phase 3).
+Manual SMS in demo mode returns `409 MESSAGING_NOT_CONFIGURED`. In live mode it is sent through Twilio and stored with the
+provider id when Twilio and a connected phone number exist; otherwise `409 PROVIDER_NOT_CONFIGURED` or `409 NO_SENDER`.
+Contacts who sent STOP get `409 OPTED_OUT` and no automated or manual SMS.
+
+## Telephony and SMS (Twilio)
+
+Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, optional `TWILIO_MESSAGING_SERVICE_SID`, `WEBHOOK_BASE_URL` (public API URL,
+e.g. `https://missedlead-api.vercel.app`) and `CRON_SECRET`. Without Twilio credentials every webhook answers 503 and no SMS is sent.
+
+1. Connect a number to a live organization: `npm run phone:connect -- --email owner@kunde.de --number +4930123456 --forwarding +491701234567`.
+2. In Twilio set the Voice webhook to `POST {WEBHOOK_BASE_URL}/webhooks/twilio/voice` and the Messaging webhook to `POST {WEBHOOK_BASE_URL}/webhooks/twilio/message`.
+3. Schedule `POST {WEBHOOK_BASE_URL}/api/v1/internal/cron` every minute with header `X-Cron-Secret: $CRON_SECRET` (any scheduler; Vercel Hobby cron runs only daily). Locally the dev server processes due runs every 15 s itself.
+
+Flow: incoming call -> `<Dial>` to the forwarding number (20 s) -> `voice-status`. Answered calls produce no SMS. Missed calls
+create a lead and queue one automation run per call (idempotency key, `WebhookEvent` claim). The worker re-checks live mode,
+automation enabled, STOP/opt-out, daily limit per number, quiet/working hours, template and sender before sending.
+Inbound SMS is stored, STOP/ABMELDEN blocks the number and no automatic reply is sent. Duplicate Twilio deliveries are acknowledged once.
+
+Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO_AUTH_TOKEN` and the public URL; invalid signatures get 403.
 
 ## Security
 
@@ -105,3 +130,5 @@ The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) fro
 - `npm run db:push`, `npm run db:seed -- --reset`
 - `npm run test:smoke` – API smoke check against a running dev backend on port 4100 (with seeded local data)
 - `npm run test:readonly` – starts its own backend on port 4199 with `NODE_ENV=production` defaults and checks read-only demo data and closed registration (needs local Postgres with seeded demo data)
+- `npm run test:telephony` – starts its own backend on port 4198 with a local mock Twilio API and checks webhooks, signatures, idempotency, STOP, rate limit, quiet hours, delay and manual SMS (needs local Postgres; no real SMS is sent)
+- `npm run invite:create -- --email … --org …` – organization invite link; `npm run phone:connect -- --email … --number …` – connect a Twilio number

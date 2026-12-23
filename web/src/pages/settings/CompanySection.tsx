@@ -34,6 +34,7 @@ export function CompanySection({ canManage }: { canManage: boolean }) {
   const [email, setEmail] = useState("");
   const [timezone, setTimezone] = useState("Europe/Berlin");
   const [locale, setLocale] = useState<"de" | "en">("de");
+  const [forwarding, setForwarding] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -44,6 +45,7 @@ export function CompanySection({ canManage }: { canManage: boolean }) {
     setEmail(data.email);
     setTimezone(data.timezone);
     setLocale(data.locale);
+    setForwarding(data.forwardingNumber ?? "");
   }, []);
 
   useEffect(() => {
@@ -66,7 +68,12 @@ export function CompanySection({ canManage }: { canManage: boolean }) {
   }, [apply, reloadKey, t]);
 
   const dirty =
-    settings !== null && (name.trim() !== settings.name || email.trim() !== settings.email || timezone !== settings.timezone || locale !== settings.locale);
+    settings !== null &&
+    (name.trim() !== settings.name ||
+      email.trim() !== settings.email ||
+      timezone !== settings.timezone ||
+      locale !== settings.locale ||
+      forwarding.trim() !== (settings.forwardingNumber ?? ""));
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -77,7 +84,7 @@ export function CompanySection({ canManage }: { canManage: boolean }) {
     try {
       const res = await api<CompanySettings>("/settings/company", {
         method: "PATCH",
-        body: { name: name.trim(), email: email.trim(), timezone, locale },
+        body: { name: name.trim(), email: email.trim(), timezone, locale, forwardingNumber: forwarding.trim() || null },
       });
       apply(res.data);
       setSaved(true);
@@ -145,6 +152,22 @@ export function CompanySection({ canManage }: { canManage: boolean }) {
             <option value="de">{t("layout.language.de")}</option>
             <option value="en">{t("layout.language.en")}</option>
           </select>
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="company-forwarding">
+            {t("settings.company.forwarding")}
+          </label>
+          <input
+            id="company-forwarding"
+            type="tel"
+            className="input"
+            placeholder="+491701234567"
+            value={forwarding}
+            disabled={!canManage || saving}
+            maxLength={32}
+            onChange={(e) => setForwarding(e.target.value)}
+          />
+          <p className="mt-1.5 text-xs text-muted">{t("settings.company.forwardingHint")}</p>
         </div>
         <div>
           <p className="label">{t("settings.company.country")}</p>

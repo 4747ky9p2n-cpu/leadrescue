@@ -419,13 +419,14 @@ router.post("/:id/messages", async (req, res) => {
   const lead = await findScopedLead(req, String(req.params.id));
   const body = parseBody(z.object({ content: z.string().min(1).max(1600) }), req.body);
   const content = validateMessageContent(body.content);
-  await sendManualMessage({
+  const message = await sendManualMessage({
     organizationId: auth.organizationId,
     orgMode: auth.orgMode,
     leadId: lead.id,
     userId: auth.id,
     content,
   });
+  res.status(201).json({ data: message, meta: responseMeta(req) });
 });
 
 export { OPEN_STATUSES };

@@ -345,6 +345,10 @@ function ConversationPane({
     } catch (err) {
       if (err instanceof ApiError && (err.code === "MESSAGING_NOT_CONFIGURED" || err.code === "PROVIDER_NOT_CONFIGURED")) {
         setSendInfo(t("messages.composer.disabled"));
+      } else if (err instanceof ApiError && err.code === "NO_SENDER") {
+        setSendError(t("messages.composer.noSender"));
+      } else if (err instanceof ApiError && err.code === "OPTED_OUT") {
+        setSendError(t("messages.composer.optedOut"));
       } else {
         setSendError(err instanceof Error ? err.message : t("messages.composer.error"));
       }

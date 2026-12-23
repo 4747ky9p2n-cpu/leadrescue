@@ -44,7 +44,7 @@ const NAV_GROUPS: { titleKey: string; items: NavItem[] }[] = [
   {
     titleKey: "nav.manage",
     items: [
-      { to: "/automations", labelKey: "nav.automations", icon: Zap, soon: true },
+      { to: "/automations", labelKey: "nav.automations", icon: Zap },
       { to: "/analytics", labelKey: "nav.analytics", icon: BarChart3, soon: true },
       { to: "/team", labelKey: "nav.team", icon: UsersRound },
     ],

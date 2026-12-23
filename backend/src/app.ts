@@ -9,6 +9,9 @@ import threadsRoutes from "./routes/threads.routes.js";
 import templatesRoutes from "./routes/templates.routes.js";
 import teamRoutes from "./routes/team.routes.js";
 import settingsRoutes from "./routes/settings.routes.js";
+import automationsRoutes from "./routes/automations.routes.js";
+import internalRoutes from "./routes/internal.routes.js";
+import twilioWebhookRoutes from "./routes/webhooks.routes.js";
 import { securityHeaders } from "./middleware/headers.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 
@@ -40,6 +43,10 @@ export function createApp() {
   app.use("/api/v1/templates", templatesRoutes);
   app.use("/api/v1/team", teamRoutes);
   app.use("/api/v1/settings", settingsRoutes);
+  app.use("/api/v1/automations", automationsRoutes);
+  app.use("/api/v1/internal", internalRoutes);
+  // Public provider webhooks: authenticated by Twilio signature, not by JWT.
+  app.use("/webhooks/twilio", twilioWebhookRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
