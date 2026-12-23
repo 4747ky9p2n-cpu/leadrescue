@@ -8,10 +8,14 @@ const check = (name, cond, extra = "") => {
   if (cond) console.log("ok  ", name);
   else { failures++; console.log("FAIL", name, extra); }
 };
-async function call(method, path, token, body) {
+async function call(method, path, token, body, extraHeaders = {}) {
   const res = await fetch(BASE + path, {
     method,
-    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...extraHeaders,
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   let json = null;
@@ -195,6 +199,66 @@ const threadSend = await call("POST", `/api/v1/threads/${threadLeadId}/messages`
 check("thread send in demo returns 409", threadSend.status === 409 && threadSend.json.error.code === "MESSAGING_NOT_CONFIGURED");
 const sessions = await call("GET", "/api/v1/auth/sessions", token);
 check("sessions list", sessions.status === 200 && sessions.json.data.length >= 1 && sessions.json.data.some((s) => s.current));
+
+// Security: headers and login throttling
+const headerRes = await fetch(BASE + "/health");
+check(
+  "security headers present",
+  headerRes.headers.get("x-content-type-options") === "nosniff" &&
+    headerRes.headers.get("x-frame-options") === "DENY" &&
+    headerRes.headers.get("referrer-policy") === "no-referrer" &&
+    (headerRes.headers.get("strict-transport-security") ?? "").includes("max-age=") &&
+    (headerRes.headers.get("content-security-policy") ?? "").includes("default-src 'none'") &&
+    headerRes.headers.get("x-powered-by") === null,
+  JSON.stringify(Object.fromEntries(headerRes.headers.entries())),
+);
+const authMeRes = await fetch(BASE + "/api/v1/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+check("auth cache-control no-store", authMeRes.headers.get("cache-control") === "no-store");
+
+// Each run uses its own documentation IP addresses so repeated runs stay independent.
+const runOctet = Math.floor(Math.random() * 250) + 1;
+const testIp = (host) => ({ "X-Forwarded-For": `198.51.${runOctet}.${host}` });
+
+// Per-account limit: 5 failed logins, the next attempt is blocked from any IP.
+const accountIp = testIp(10);
+const throttleEmail = `throttle.${Date.now()}@test.example`;
+const failStatuses = [];
+for (let i = 0; i < 5; i++) {
+  const res = await call("POST", "/api/v1/auth/login", null, { email: throttleEmail, password: "WrongPassword1" }, accountIp);
+  failStatuses.push(res.status);
+}
+check("five failed logins return 401", failStatuses.every((s) => s === 401), failStatuses.join(","));
+const blockedAccount = await call("POST", "/api/v1/auth/login", null, { email: throttleEmail, password: "WrongPassword1" }, accountIp);
+check("sixth attempt is blocked with 429", blockedAccount.status === 429 && blockedAccount.json?.error?.code === "TOO_MANY_ATTEMPTS", JSON.stringify(blockedAccount.json));
+const blockedRes = await fetch(BASE + "/api/v1/auth/login", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", ...accountIp },
+  body: JSON.stringify({ email: throttleEmail, password: "WrongPassword1" }),
+});
+check("blocked response sends Retry-After", blockedRes.status === 429 && Number(blockedRes.headers.get("retry-after")) > 0);
+const otherIp = await call("POST", "/api/v1/auth/login", null, { email: throttleEmail, password: "WrongPassword1" }, testIp(11));
+check("account limit also holds from another IP", otherIp.status === 429);
+
+// Per-IP limit: 20 failed logins across different accounts, the next attempt from that IP is blocked.
+const ipHeader = testIp(20);
+let ipFailures = 0;
+for (let i = 0; i < 20; i++) {
+  const res = await call("POST", "/api/v1/auth/login", null, { email: `ipcheck.${Date.now()}.${i}@test.example`, password: "WrongPassword1" }, ipHeader);
+  if (res.status === 401) ipFailures++;
+}
+check("twenty failed logins across accounts return 401", ipFailures === 20, `got ${ipFailures}`);
+const blockedIp = await call("POST", "/api/v1/auth/login", null, { email: `ipcheck.final.${Date.now()}@test.example`, password: "WrongPassword1" }, ipHeader);
+check("next attempt from same IP is blocked with 429", blockedIp.status === 429 && blockedIp.json?.error?.code === "TOO_MANY_ATTEMPTS");
+const blockedIpRes = await fetch(BASE + "/api/v1/auth/login", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", ...ipHeader },
+  body: JSON.stringify({ email: "owner@demo.missedlead.de", password: "Demo1234!" }),
+});
+check("IP limit blocks even correct credentials from that IP", blockedIpRes.status === 429 && Number(blockedIpRes.headers.get("retry-after")) > 0);
+
+// The demo login keeps working from another IP.
+const demoAgain = await call("POST", "/api/v1/auth/login", null, { email: "owner@demo.missedlead.de", password: "Demo1234!" }, testIp(30));
+check("demo login still works after throttled attempts", demoAgain.status === 200 && demoAgain.json.data.user.role === "owner");
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

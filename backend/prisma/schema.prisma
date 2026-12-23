@@ -449,6 +449,16 @@ model WebhookEvent {
   error       String?
 }
 
+/// Failed login counters per account email and per client IP (fixed 15 minute window).
+model AuthThrottle {
+  key       String   @id
+  attempts  Int      @default(0)
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
+}
+
 model UsageCounter {
   id             String @id @default(uuid())
   organizationId String

@@ -58,6 +58,16 @@ All list responses and single objects include `meta.mode` (`demo` or `live`) so 
 Sending a message in Phase 1 returns `409 MESSAGING_NOT_CONFIGURED` (demo mode) or `409 PROVIDER_NOT_CONFIGURED`.
 Nothing is stored or sent until a provider is connected (Phase 3).
 
+## Security
+
+- Login throttling: failed logins are counted per account email (limit 5) and per client IP (limit 20) in 15 minute
+  windows, stored in the `AuthThrottle` table so all serverless instances share them. A blocked login returns
+  `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header before the password hash is checked. A successful login clears
+  the account counter.
+- Headers: every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
+  `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Strict-Transport-Security` and a restrictive
+  `Content-Security-Policy`. Responses under `/api/v1/auth` are sent with `Cache-Control: no-store`.
+
 ## Deployment (Vercel + Neon)
 
 The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) from this folder:

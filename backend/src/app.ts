@@ -9,6 +9,7 @@ import threadsRoutes from "./routes/threads.routes.js";
 import templatesRoutes from "./routes/templates.routes.js";
 import teamRoutes from "./routes/team.routes.js";
 import settingsRoutes from "./routes/settings.routes.js";
+import { securityHeaders } from "./middleware/headers.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 
 export function createApp() {
@@ -16,6 +17,7 @@ export function createApp() {
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
 
+  app.use(securityHeaders);
   app.use(
     cors({
       origin: env.corsOrigins,

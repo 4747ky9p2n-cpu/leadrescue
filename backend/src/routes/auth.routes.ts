@@ -3,11 +3,17 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { authenticate, assertAuthenticated } from "../middleware/auth.js";
-import { badRequest, conflict, notFound, unauthorized } from "../lib/errors.js";
+import { badRequest, conflict, notFound, tooManyRequests, unauthorized } from "../lib/errors.js";
 import { parseBody } from "../lib/validation.js";
 import { createRefreshToken, hashToken, signAccessToken } from "../lib/security.js";
 import { env } from "../config/env.js";
 import { logActivity } from "../lib/activity.js";
+import {
+  checkLoginThrottle,
+  clearAccountFailures,
+  loginThrottleKeys,
+  recordLoginFailure,
+} from "../lib/login-throttle.js";
 
 const router = Router();
 
@@ -185,6 +191,15 @@ router.post("/register", async (req, res) => {
 
 router.post("/login", async (req, res) => {
   const body = parseBody(loginSchema, req.body);
+  const throttleKeys = loginThrottleKeys(req, body.email);
+
+  // Reject blocked attempts before hashing the password so guessing stays cheap for us.
+  const retryAfter = await checkLoginThrottle(throttleKeys);
+  if (retryAfter !== null) {
+    res.setHeader("Retry-After", String(retryAfter));
+    throw tooManyRequests("Too many login attempts. Please try again later.");
+  }
+
   const user = await prisma.user.findUnique({
     where: { email: body.email },
     include: { organization: { select: { id: true, name: true, plan: true, mode: true, locale: true, timezone: true, deletedAt: true } } },
@@ -192,10 +207,12 @@ router.post("/login", async (req, res) => {
 
   const passwordOk = user ? await bcrypt.compare(body.password, user.passwordHash) : false;
   if (!user || !passwordOk || !user.isActive || user.organization.deletedAt) {
+    await recordLoginFailure(throttleKeys);
     // Same message for unknown email and wrong password to avoid account enumeration.
     throw unauthorized("Invalid email or password.");
   }
 
+  await clearAccountFailures(throttleKeys.account);
   const tokens = await issueSession(user, req.header("user-agent"));
   res.json({
     data: {

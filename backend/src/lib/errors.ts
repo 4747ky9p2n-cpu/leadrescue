@@ -28,3 +28,6 @@ export const conflict = (code: string, message: string, details?: unknown) =>
 
 export const unprocessable = (code: string, message: string, details?: unknown) =>
   new ApiError(422, code, message, details);
+
+export const tooManyRequests = (message = "Too many requests. Please try again later.") =>
+  new ApiError(429, "TOO_MANY_ATTEMPTS", message);
