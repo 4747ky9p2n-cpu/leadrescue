@@ -14,7 +14,8 @@ const MessagesPage = lazy(() => import("./pages/MessagesPage").then((m) => ({ de
 const TeamPage = lazy(() => import("./pages/TeamPage").then((m) => ({ default: m.TeamPage })));
 const SettingsPage = lazy(() => import("./pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const AutomationsPage = lazy(() => import("./pages/AutomationsPage").then((m) => ({ default: m.AutomationsPage })));
-const PlaceholderPage = lazy(() => import("./pages/PlaceholderPage").then((m) => ({ default: m.PlaceholderPage })));
+const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })));
+const BillingPage = lazy(() => import("./pages/BillingPage").then((m) => ({ default: m.BillingPage })));
 const InvitePage = lazy(() => import("./pages/InvitePage").then((m) => ({ default: m.InvitePage })));
 const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage").then((m) => ({ default: m.ForgotPasswordPage })));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage").then((m) => ({ default: m.ResetPasswordPage })));
@@ -51,10 +52,10 @@ export default function App() {
           <Route path="leads/:leadId" element={<LeadDetailPage />} />
           <Route path="messages" element={<MessagesPage />} />
           <Route path="automations" element={<AutomationsPage />} />
-          <Route path="analytics" element={<PlaceholderPage titleKey="nav.analytics" />} />
+          <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="team" element={<TeamPage />} />
           <Route path="settings" element={<SettingsPage />} />
-          <Route path="billing" element={<PlaceholderPage titleKey="nav.billing" />} />
+          <Route path="billing" element={<BillingPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -138,6 +138,8 @@ export interface Lead {
   call?: LeadCall | null;
   _count?: { messages: number; notes: number };
   aiSummary?: string | null;
+  aiSuggestedAction?: string | null;
+  aiGeneratedAt?: string | null;
 }
 
 export interface LeadDetail extends Lead {
@@ -277,4 +279,81 @@ export interface SessionInfo {
   createdAt: string;
   expiresAt: string;
   current: boolean;
+}
+
+export interface AuthFeatures {
+  ai: boolean;
+  billing: boolean;
+  email: boolean;
+  telephony: boolean;
+}
+
+export interface AnalyticsTotals {
+  leads: number;
+  calls: number;
+  missedCalls: number;
+  answeredCalls: number;
+  missedRate: number;
+  convertedLeads: number;
+  conversionRate: number;
+  leadsFromCalls: number;
+  smsOutbound: number;
+  smsDelivered: number;
+  smsFailed: number;
+  smsAutomated: number;
+  smsInbound: number;
+  avgResponseSeconds: number | null;
+}
+
+export interface AnalyticsDailyPoint {
+  date: string;
+  calls: number;
+  missed: number;
+  leads: number;
+  converted: number;
+}
+
+export interface AnalyticsOverview {
+  range: { from: string; to: string };
+  totals: AnalyticsTotals;
+  leadsByStatus: { status: LeadStatus; count: number }[];
+  callsByStatus: { status: CallStatus; count: number }[];
+  daily: AnalyticsDailyPoint[];
+  automationRuns: { state: string; count: number }[];
+  skipReasons: { reason: string | null; count: number }[];
+}
+
+export type BillingPlanId = "starter" | "professional" | "business";
+
+export interface PlanLimits {
+  members: number;
+  phoneNumbers: number;
+  automations: number;
+}
+
+export interface BillingPlan {
+  id: BillingPlanId;
+  name: string;
+  priceEur: number;
+  limits: PlanLimits;
+}
+
+export interface BillingInfo {
+  plan: string;
+  subscriptionStatus: string;
+  mode: OrgMode;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  hasCustomer: boolean;
+  providerConfigured: boolean;
+  limits: PlanLimits;
+  usage: { members: number; phoneNumbers: number; automations: number; smsSent: number; period: string };
+  plans: BillingPlan[];
+}
+
+export interface AiSuggestion {
+  suggestion: string;
+  generatedAt: string;
+  model: string;
+  disclaimer: string;
 }

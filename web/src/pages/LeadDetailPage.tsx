@@ -8,11 +8,13 @@ import {
   Check,
   CircleAlert,
   Clock,
+  Copy,
   Mail,
   MessageSquare,
   Phone,
   PhoneMissed,
   Send,
+  Sparkles,
   StickyNote,
   UserPlus,
   Users,
@@ -27,7 +29,7 @@ import {
   fromDateTimeLocal,
   toDateTimeLocal,
 } from "../lib/format";
-import type { LeadDetail, LeadStatus, TeamMember, TimelineItem } from "../lib/types";
+import type { AiSuggestion, LeadDetail, LeadStatus, TeamMember, TimelineItem } from "../lib/types";
 import { CallStatusBadge, LeadStatusBadge } from "../components/StatusBadge";
 import { Avatar, ErrorBlock, LoadingBlock, Spinner } from "../components/ui";
 import { ApiError } from "../lib/api";
@@ -37,10 +39,11 @@ const LEAD_STATUSES: LeadStatus[] = ["new", "contacted", "callback_scheduled", "
 export function LeadDetailPage() {
   const { leadId = "" } = useParams();
   const navigate = useNavigate();
-  const { organization, user } = useAuth();
+  const { organization, user, features } = useAuth();
   const { t, locale } = useI18n();
   const canAssign = user?.role === "owner" || user?.role === "admin";
   const timeZone = organization?.timezone;
+  const readOnly = Boolean(organization?.readOnly);
 
   const [lead, setLead] = useState<LeadDetail | null>(null);
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
@@ -58,6 +61,12 @@ export function LeadDetailPage() {
   const [noteSaving, setNoteSaving] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
 
+  const [aiSuggestion, setAiSuggestion] = useState<string | null>(null);
+  const [aiGeneratedAt, setAiGeneratedAt] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiCopied, setAiCopied] = useState(false);
+
   const flashTimer = useRef<number | null>(null);
 
   const load = useCallback(async () => {
@@ -71,6 +80,8 @@ export function LeadDetailPage() {
       setLead(leadRes.data);
       setTimeline(timelineRes.data);
       setCallbackInput(toDateTimeLocal(leadRes.data.nextCallbackAt));
+      setAiSuggestion(leadRes.data.aiSuggestedAction ?? null);
+      setAiGeneratedAt(leadRes.data.aiGeneratedAt ?? null);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
         navigate("/leads", { replace: true });
@@ -132,6 +143,35 @@ export function LeadDetailPage() {
       setNoteError(err instanceof Error ? err.message : t("leads.detail.noteError"));
     } finally {
       setNoteSaving(false);
+    }
+  };
+
+  const generateAiSuggestion = async () => {
+    if (!lead || aiLoading) return;
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const res = await api<AiSuggestion>(`/leads/${lead.id}/suggest-reply`, { method: "POST" });
+      setAiSuggestion(res.data.suggestion);
+      setAiGeneratedAt(res.data.generatedAt);
+      setAiCopied(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "AI_NOT_CONFIGURED") setAiError(t("leads.ai.notConfigured"));
+      else if (err instanceof ApiError && err.code === "DEMO_READ_ONLY") setAiError(t("leads.ai.readOnly"));
+      else setAiError(err instanceof Error ? err.message : t("leads.ai.error"));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const copyAiSuggestion = async () => {
+    if (!aiSuggestion) return;
+    try {
+      await navigator.clipboard.writeText(aiSuggestion);
+      setAiCopied(true);
+      window.setTimeout(() => setAiCopied(false), 2000);
+    } catch {
+      setAiError(t("leads.ai.copyError"));
     }
   };
 
@@ -423,6 +463,54 @@ export function LeadDetailPage() {
                 ))}
               </ol>
             )}
+          </div>
+
+          {/* AI reply suggestion: stored separately, labelled as unchecked, never sent automatically */}
+          <div className="card p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+                <Sparkles className="h-4 w-4 text-muted" aria-hidden />
+                {t("leads.ai.title")}
+              </h2>
+              {aiSuggestion ? <span className="chip bg-warning/10 text-warning">{t("leads.ai.disclaimer")}</span> : null}
+            </div>
+
+            {aiSuggestion ? (
+              <>
+                <p className="mt-3 whitespace-pre-line rounded-xl border border-line bg-bg/50 px-3.5 py-3 text-sm leading-relaxed text-ink">
+                  {aiSuggestion}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-muted">
+                    {aiGeneratedAt ? t("leads.ai.generatedAt", { date: formatDateTime(aiGeneratedAt, locale, timeZone) }) : null}
+                  </p>
+                  <button type="button" className="btn-secondary h-9 px-3.5 text-xs" onClick={() => void copyAiSuggestion()}>
+                    {aiCopied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+                    {aiCopied ? t("leads.ai.copied") : t("leads.ai.copy")}
+                  </button>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-muted">{t("leads.ai.hint")}</p>
+              </>
+            ) : null}
+
+            {!aiSuggestion && features.ai && !readOnly ? <p className="mt-2 text-sm leading-relaxed text-muted">{t("leads.ai.hint")}</p> : null}
+            {!features.ai && !aiSuggestion ? <p className="mt-2 text-sm leading-relaxed text-muted">{t("leads.ai.notConfigured")}</p> : null}
+            {readOnly && !aiSuggestion ? <p className="mt-2 text-sm leading-relaxed text-muted">{t("leads.ai.readOnly")}</p> : null}
+
+            {features.ai && !readOnly ? (
+              <div className="mt-3 flex justify-end">
+                <button type="button" className="btn-primary h-9 px-3.5 text-xs" onClick={() => void generateAiSuggestion()} disabled={aiLoading}>
+                  {aiLoading ? <Spinner /> : <Sparkles className="h-3.5 w-3.5" aria-hidden />}
+                  {aiSuggestion ? t("leads.ai.regenerate") : t("leads.ai.generate")}
+                </button>
+              </div>
+            ) : null}
+
+            {aiError ? (
+              <p className="mt-3 rounded-xl bg-danger/10 px-3.5 py-2.5 text-sm text-danger" role="alert">
+                {aiError}
+              </p>
+            ) : null}
           </div>
 
           {/* Message composer placeholder (honest: no provider connected) */}

@@ -14,6 +14,7 @@ import {
 } from "../lib/validation.js";
 import { logActivity, notify } from "../lib/activity.js";
 import { sendManualMessage, validateMessageContent } from "../lib/messaging.js";
+import { suggestReply } from "../lib/ai.js";
 
 const router = Router();
 router.use(authenticate);
@@ -412,6 +413,15 @@ router.get("/:id/timeline", async (req, res) => {
   ].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
 
   res.json({ data: items.slice(0, 200), meta: responseMeta(req) });
+});
+
+router.post("/:id/suggest-reply", async (req, res) => {
+  const lead = await findScopedLead(req, String(req.params.id));
+  const result = await suggestReply(lead.id, lead.organizationId);
+  res.json({
+    data: { ...result, disclaimer: "KI-Vorschlag – nicht geprüft" },
+    meta: responseMeta(req),
+  });
 });
 
 router.post("/:id/messages", async (req, res) => {

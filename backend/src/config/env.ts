@@ -50,9 +50,12 @@ export const env = {
   stripePriceProfessional: process.env.STRIPE_PRICE_PROFESSIONAL ?? "",
   stripePriceBusiness: process.env.STRIPE_PRICE_BUSINESS ?? "",
   stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+  // Overridable for tests with a local mock (never set in production).
+  stripeApiBase: (process.env.STRIPE_API_BASE_URL ?? "https://api.stripe.com").replace(/\/+$/, ""),
   // Optional AI suggestions. Without a key, the manual workflow stays unchanged.
   openaiApiKey: process.env.OPENAI_API_KEY ?? "",
   openaiModel: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
+  openaiApiBase: (process.env.OPENAI_API_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
   aiConfigured: Boolean(process.env.OPENAI_API_KEY),
 };
 

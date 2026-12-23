@@ -545,6 +545,13 @@ router.get("/me", authenticate, async (req, res) => {
         country: organization.country,
       },
       unreadNotifications,
+      // Which optional integrations are actually configured on this server.
+      features: {
+        ai: env.aiConfigured,
+        billing: env.stripeConfigured,
+        email: env.emailConfigured,
+        telephony: env.twilioConfigured,
+      },
     },
     meta: { mode: organization.mode, demo: organization.mode === "demo" },
   });

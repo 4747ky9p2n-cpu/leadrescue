@@ -8,6 +8,7 @@ import { logActivity } from "../lib/activity.js";
 import { env } from "../config/env.js";
 import { sendEmail } from "../lib/email.js";
 import { createInviteToken, inviteUrl } from "../lib/invites.js";
+import { PLAN_CATALOG } from "../lib/stripe.js";
 
 const router = Router();
 router.use(authenticate);
@@ -74,10 +75,17 @@ router.post("/invites", requireRole("owner", "admin"), async (req, res) => {
   }
   const existingUser = await prisma.user.findUnique({ where: { email: body.email } });
   if (existingUser) throw conflict("EMAIL_TAKEN", "A user with this email already exists.");
-  const organization = await prisma.organization.findUniqueOrThrow({
-    where: { id: auth.organizationId },
-    select: { name: true },
-  });
+  const [organization, members, pendingInvites] = await Promise.all([
+    prisma.organization.findUniqueOrThrow({ where: { id: auth.organizationId }, select: { name: true, plan: true } }),
+    prisma.user.count({ where: { organizationId: auth.organizationId, isActive: true } }),
+    prisma.invite.count({
+      where: { organizationId: auth.organizationId, kind: "team", acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } },
+    }),
+  ]);
+  const memberLimit = PLAN_CATALOG[organization.plan].limits.members;
+  if (members + pendingInvites >= memberLimit) {
+    throw conflict("PLAN_LIMIT_REACHED", `Your ${organization.plan} plan allows ${memberLimit} team members. Upgrade the plan to invite more.`);
+  }
 
   const { token, hash } = createInviteToken();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);

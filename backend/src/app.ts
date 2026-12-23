@@ -12,6 +12,9 @@ import settingsRoutes from "./routes/settings.routes.js";
 import automationsRoutes from "./routes/automations.routes.js";
 import internalRoutes from "./routes/internal.routes.js";
 import twilioWebhookRoutes from "./routes/webhooks.routes.js";
+import analyticsRoutes from "./routes/analytics.routes.js";
+import billingRoutes from "./routes/billing.routes.js";
+import { stripeWebhookHandler } from "./routes/stripe-webhook.js";
 import { securityHeaders } from "./middleware/headers.js";
 import { requestLog } from "./middleware/request-log.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
@@ -31,6 +34,8 @@ export function createApp() {
       maxAge: 600,
     }),
   );
+  // Stripe needs the raw body for signature verification, so it is mounted before the JSON parser.
+  app.post("/webhooks/stripe", express.raw({ type: "application/json", limit: "256kb" }), stripeWebhookHandler);
   app.use(express.json({ limit: "100kb" }));
 
   app.get("/health", (_req, res) => {
@@ -46,6 +51,8 @@ export function createApp() {
   app.use("/api/v1/team", teamRoutes);
   app.use("/api/v1/settings", settingsRoutes);
   app.use("/api/v1/automations", automationsRoutes);
+  app.use("/api/v1/analytics", analyticsRoutes);
+  app.use("/api/v1/billing", billingRoutes);
   app.use("/api/v1/internal", internalRoutes);
   // Public provider webhooks: authenticated by Twilio signature, not by JWT.
   app.use("/webhooks/twilio", twilioWebhookRoutes);

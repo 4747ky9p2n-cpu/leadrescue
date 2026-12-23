@@ -60,6 +60,15 @@ Settings: `GET /settings/company`, `PATCH /settings/company` (owner/admin; inclu
 Automations: `GET /automations`, `PATCH /automations/:id` (owner/admin: template, delay 0–300 s, daily limit per number,
 quiet hours, working-hours switch, enabled)
 
+Analytics: `GET /analytics/overview?from=&to=` (real aggregates in range, default last 30 days; employees see their own data)
+
+Billing: `GET /billing` (plan, usage, limits, plan catalog), `POST /billing/checkout` (owner, plan; demo answers 402
+`PAYMENT_NOT_AVAILABLE`), `POST /billing/portal` (owner); `POST /webhooks/stripe` (raw body, Stripe signature required)
+
+AI (optional): `POST /leads/:id/suggest-reply` (stores the suggestion on the lead as `aiSuggestedAction`; returns 409
+`AI_NOT_CONFIGURED` without `OPENAI_API_KEY`; only redacted message texts, status and request text are sent — names,
+phone numbers and email addresses are replaced before the request; nothing is sent automatically)
+
 Internal: `POST /api/v1/internal/cron` (header `X-Cron-Secret`; sends due automation runs and cleans expired auth rows)
 
 Twilio webhooks (signature required, no JWT): `POST /webhooks/twilio/voice`, `POST /webhooks/twilio/voice-status`,
@@ -113,6 +122,17 @@ Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO
   `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `Strict-Transport-Security` and a restrictive
   `Content-Security-Policy`. Responses under `/api/v1/auth` are sent with `Cache-Control: no-store`.
 
+## Billing (Stripe) and AI (OpenAI)
+
+- Stripe: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PROFESSIONAL`,
+  `STRIPE_PRICE_BUSINESS`. Point Stripe webhooks to `POST {WEBHOOK_BASE_URL}/webhooks/stripe`
+  (events `checkout.session.completed`, `customer.subscription.created/updated/deleted`, `invoice.payment_failed`).
+  Without keys the billing page reports that billing is not configured; no payment is ever simulated. Plan limits
+  (members, phone numbers, automations) come from `PLAN_CATALOG` in `src/lib/stripe.ts`; team invites enforce the member limit.
+- OpenAI (optional): set `OPENAI_API_KEY` and optionally `OPENAI_MODEL` (default `gpt-4o-mini`). Suggestions are shown as
+  "KI-Vorschlag – nicht geprüft" and are never sent automatically. Without a key the manual workflow stays unchanged.
+- `/auth/me` returns `features: { ai, billing, email, telephony }` so the web UI only offers controls that work on this server.
+
 ## Deployment (Vercel + Neon)
 
 The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) from this folder:
@@ -133,6 +153,7 @@ The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) fro
 - `npm run test:smoke` – API smoke check against a running dev backend on port 4100 (with seeded local data)
 - `npm run test:readonly` – starts its own backend on port 4199 with `NODE_ENV=production` defaults and checks read-only demo data and closed registration (needs local Postgres with seeded demo data)
 - `npm run test:telephony` – starts its own backend on port 4198 with a local mock Twilio API and checks webhooks, signatures, idempotency, STOP, rate limit, quiet hours, delay and manual SMS (needs local Postgres; no real SMS is sent)
+- `npm run test:billing` – starts its own backend on port 4197 with local mock Stripe and OpenAI APIs and checks analytics, checkout/portal, Stripe webhooks, subscription sync and AI suggestion redaction (needs local Postgres; no real payment or AI call is made)
 - `npm run invite:create -- --email … --org …` – organization invite link; `npm run phone:connect -- --email … --number …` – connect a Twilio number
 - `npm run db:purge -- --days 30` – permanently removes organizations soft-deleted more than N days ago and old auth rows
 - CI: `.github/workflows/ci.yml` runs both typechecks, both builds and all three API tests against PostgreSQL on every push

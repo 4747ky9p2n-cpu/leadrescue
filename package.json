@@ -17,6 +17,7 @@
     "backend:smoke": "npm --prefix backend run test:smoke",
     "backend:test-readonly": "npm --prefix backend run test:readonly",
     "backend:test-telephony": "npm --prefix backend run test:telephony",
+    "backend:test-billing": "npm --prefix backend run test:billing",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build"
   },

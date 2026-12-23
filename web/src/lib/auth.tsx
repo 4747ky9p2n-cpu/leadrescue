@@ -1,12 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, AUTH_EXPIRED_EVENT, clearTokens, loadTokens, saveTokens } from "./api";
-import type { Organization, User } from "./types";
+import type { AuthFeatures, Organization, User } from "./types";
 
 interface MeResponse {
   user: User;
   organization: Organization;
   unreadNotifications: number;
+  features?: AuthFeatures;
 }
+
+const DEFAULT_FEATURES: AuthFeatures = { ai: false, billing: false, email: false, telephony: false };
 
 interface LoginResponse extends MeResponse {
   accessToken: string;
@@ -20,6 +23,7 @@ interface AuthContextValue {
   user: User | null;
   organization: Organization | null;
   unreadNotifications: number;
+  features: AuthFeatures;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUnread: () => Promise<void>;
@@ -33,11 +37,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [features, setFeatures] = useState<AuthFeatures>(DEFAULT_FEATURES);
 
   const applyMe = useCallback((me: MeResponse) => {
     setUser(me.user);
     setOrganization(me.organization);
     setUnreadNotifications(me.unreadNotifications ?? 0);
+    if (me.features) setFeatures(me.features);
     setStatus("authenticated");
   }, []);
 
@@ -46,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setOrganization(null);
     setUnreadNotifications(0);
+    setFeatures(DEFAULT_FEATURES);
     setStatus("anonymous");
   }, []);
 
@@ -82,6 +89,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       saveTokens({ accessToken: res.data.accessToken, refreshToken: res.data.refreshToken });
       applyMe(res.data);
+      // The login response has no feature flags; /auth/me fills them.
+      try {
+        const me = await api<MeResponse>("/auth/me");
+        applyMe(me.data);
+      } catch {
+        // Keep logged in even if the second call fails.
+      }
     },
     [applyMe],
   );
@@ -113,8 +127,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyMe]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, organization, unreadNotifications, login, logout, refreshUnread, refreshMe }),
-    [status, user, organization, unreadNotifications, login, logout, refreshUnread, refreshMe],
+    () => ({ status, user, organization, unreadNotifications, features, login, logout, refreshUnread, refreshMe }),
+    [status, user, organization, unreadNotifications, features, login, logout, refreshUnread, refreshMe],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

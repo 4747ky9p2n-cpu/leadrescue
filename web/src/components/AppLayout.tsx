@@ -45,7 +45,7 @@ const NAV_GROUPS: { titleKey: string; items: NavItem[] }[] = [
     titleKey: "nav.manage",
     items: [
       { to: "/automations", labelKey: "nav.automations", icon: Zap },
-      { to: "/analytics", labelKey: "nav.analytics", icon: BarChart3, soon: true },
+      { to: "/analytics", labelKey: "nav.analytics", icon: BarChart3 },
       { to: "/team", labelKey: "nav.team", icon: UsersRound },
     ],
   },
@@ -53,7 +53,7 @@ const NAV_GROUPS: { titleKey: string; items: NavItem[] }[] = [
     titleKey: "nav.account",
     items: [
       { to: "/settings", labelKey: "nav.settings", icon: Settings },
-      { to: "/billing", labelKey: "nav.billing", icon: CreditCard, soon: true },
+      { to: "/billing", labelKey: "nav.billing", icon: CreditCard },
     ],
   },
 ];

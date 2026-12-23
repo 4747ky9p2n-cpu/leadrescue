@@ -38,7 +38,9 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   // Read-only demo: block every change except sign-out and ending one's own other sessions.
   if (env.demoReadOnly && user.organization.mode === "demo" && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
     const authSelfService = req.baseUrl === "/api/v1/auth" && req.path !== "/password/change";
-    if (!authSelfService) throw demoReadOnly();
+    // Billing routes answer 402 themselves in demo mode (no payment, honest message).
+    const billingSelfCheck = req.baseUrl === "/api/v1/billing" && (req.path === "/checkout" || req.path === "/portal");
+    if (!authSelfService && !billingSelfCheck) throw demoReadOnly();
   }
 
   req.user = {
