@@ -1,0 +1,45 @@
+import express from "express";
+import cors from "cors";
+import { env } from "./config/env.js";
+import authRoutes from "./routes/auth.routes.js";
+import dashboardRoutes from "./routes/dashboard.routes.js";
+import callsRoutes from "./routes/calls.routes.js";
+import leadsRoutes from "./routes/leads.routes.js";
+import threadsRoutes from "./routes/threads.routes.js";
+import templatesRoutes from "./routes/templates.routes.js";
+import teamRoutes from "./routes/team.routes.js";
+import settingsRoutes from "./routes/settings.routes.js";
+import { errorHandler, notFoundHandler } from "./middleware/error.js";
+
+export function createApp() {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+
+  app.use(
+    cors({
+      origin: env.corsOrigins,
+      methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"],
+      maxAge: 600,
+    }),
+  );
+  app.use(express.json({ limit: "100kb" }));
+
+  app.get("/health", (_req, res) => {
+    res.json({ ok: true, service: "missedlead-backend", phase: 1, twilioConfigured: env.twilioConfigured });
+  });
+
+  app.use("/api/v1/auth", authRoutes);
+  app.use("/api/v1/dashboard", dashboardRoutes);
+  app.use("/api/v1/calls", callsRoutes);
+  app.use("/api/v1/leads", leadsRoutes);
+  app.use("/api/v1/threads", threadsRoutes);
+  app.use("/api/v1/templates", templatesRoutes);
+  app.use("/api/v1/team", teamRoutes);
+  app.use("/api/v1/settings", settingsRoutes);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

@@ -1,0 +1,77 @@
+# MissedLead Backend (Phase 1)
+
+REST API and database for MissedLead. See [../docs/ARCHITEKTUR.md](../docs/ARCHITEKTUR.md).
+
+- TypeScript, Express 5, Prisma 6, PostgreSQL
+- Multi-tenant: every record carries `organizationId`; the organization comes from the access token only
+- Roles: `owner`, `admin`, `employee` (employees see only leads assigned to them)
+- Demo mode: organizations start with `mode = demo`. No message is sent in demo mode.
+
+## Local start
+
+```bash
+cd backend
+npm install
+cp .env.example .env          # set JWT_SECRET
+npm run db:local              # starts PostgreSQL on localhost:5433 (separate terminal)
+npm run db:generate
+npm run db:push
+npm run db:seed
+npm run dev                   # http://localhost:4100
+```
+
+Demo login (password `Demo1234!`):
+
+| Role | Email |
+|---|---|
+| owner | owner@demo.missedlead.de |
+| admin | admin@demo.missedlead.de |
+| employee | employee@demo.missedlead.de |
+| employee | employee2@demo.missedlead.de |
+
+## Endpoints (`/api/v1`)
+
+Auth: `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`,
+`GET /auth/me`, `POST /auth/password/change`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`
+
+Dashboard: `GET /dashboard/kpis`, `GET /dashboard/charts`, `GET /dashboard/activity`, `GET /dashboard/pending-actions`
+
+Calls: `GET /calls` (status, from, to, phone, assignedTo, page, pageSize, sort, order), `GET /calls/:id`, `PATCH /calls/:id`
+
+Leads: `GET /leads` (q, status, assignedTo, from, to, sort, order, page, pageSize), `POST /leads`, `GET /leads/:id`,
+`PATCH /leads/:id`, `GET /leads/:id/notes`, `POST /leads/:id/notes`, `GET /leads/:id/timeline`, `POST /leads/:id/messages`
+
+Messages: `GET /threads` (q, unread, page, pageSize), `GET /threads/:leadId/messages`, `POST /threads/:leadId/read`,
+`POST /threads/:leadId/messages`
+
+Templates: `GET /templates`, `POST /templates`, `PATCH /templates/:id`, `DELETE /templates/:id` (write: owner/admin)
+
+Team: `GET /team`, `PATCH /team/:id` (role `admin` or `employee`, owner only; never the owner's own role)
+
+Settings: `GET /settings/company`, `PATCH /settings/company` (owner/admin), `GET /settings/phones`,
+`GET /settings/notifications`, `PATCH /settings/notifications` (owner/admin, stored in `organizations.notificationPrefs`)
+
+`GET /auth/sessions` returns the active refresh sessions of the caller (`current: true` marks the calling session).
+
+All list responses and single objects include `meta.mode` (`demo` or `live`) so the UI can label sample data.
+
+Sending a message in Phase 1 returns `409 MESSAGING_NOT_CONFIGURED` (demo mode) or `409 PROVIDER_NOT_CONFIGURED`.
+Nothing is stored or sent until a provider is connected (Phase 3).
+
+## Deployment (Vercel + Neon)
+
+The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) from this folder:
+
+- `api/index.ts` is the serverless entry; `vercel.json` builds the app (`npx prisma generate && npm run build`) and sends all paths to the function.
+- Database: Neon Postgres from the Vercel Marketplace (`missedlead-db`); `DATABASE_URL` is injected by the integration.
+- Required project env vars: `JWT_SECRET`, `CORS_ORIGIN` (set to the web origin, `https://missedlead-web.vercel.app`).
+- Deploy with `vercel deploy --prod` from `backend/`. Apply schema changes with `prisma db push` (or migrations) against the Neon URL and `npm run db:seed -- --reset` for demo data.
+- The public API is `https://missedlead-api.vercel.app`; the web project proxies `/api/*` to it.
+
+## Scripts
+
+- `npm run dev` – start with reload
+- `npm run build` / `npm start` – compile and run
+- `npm run typecheck` – TypeScript check
+- `npm run db:local` – local PostgreSQL via `embedded-postgres` (data in `.pgdata`)
+- `npm run db:push`, `npm run db:seed -- --reset`

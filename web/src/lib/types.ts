@@ -1,0 +1,240 @@
+export type Role = "owner" | "admin" | "employee";
+export type OrgMode = "demo" | "live";
+export type CallStatus = "answered" | "missed" | "busy" | "declined" | "failed";
+export type LeadStatus = "new" | "contacted" | "callback_scheduled" | "interested" | "converted" | "lost";
+export type MessageDirection = "inbound" | "outbound";
+export type MessageStatus = "pending" | "sent" | "delivered" | "failed" | "received";
+
+export interface User {
+  id: string;
+  organizationId: string;
+  name: string;
+  email: string;
+  role: Role;
+  emailVerified?: boolean;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  email?: string;
+  plan: string;
+  subscriptionStatus?: string;
+  mode: OrgMode;
+  locale: string;
+  timezone: string;
+  country?: string;
+}
+
+export interface PageMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  mode?: OrgMode;
+  demo?: boolean;
+  statusCounts?: Record<string, number>;
+  hasMore?: boolean;
+}
+
+export interface ApiEnvelope<T> {
+  data: T;
+  meta?: PageMeta;
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  createdAt: string;
+  assignedLeads: number;
+}
+
+export interface CallLeadRef {
+  id: string;
+  name: string | null;
+  status: LeadStatus;
+  assignedUserId?: string | null;
+}
+
+export interface Call {
+  id: string;
+  callerNumber: string;
+  callerName: string | null;
+  direction: "inbound" | "outbound";
+  status: CallStatus;
+  duration: number;
+  startedAt: string;
+  endedAt: string | null;
+  followUpStatus: string | null;
+  assignedUserId: string | null;
+  assignedUser?: { id: string; name: string } | null;
+  lead?: CallLeadRef | null;
+  phoneNumber?: { id: string; number: string; label: string | null } | null;
+  messages?: Message[];
+  isDemo?: boolean;
+}
+
+export interface Message {
+  id: string;
+  direction: MessageDirection;
+  content: string;
+  status: MessageStatus;
+  isAutomated?: boolean;
+  errorCode?: string | null;
+  createdAt: string;
+  readAt?: string | null;
+}
+
+export interface LeadNote {
+  id: string;
+  body: string;
+  createdAt: string;
+  user: { id: string; name: string } | null;
+}
+
+export interface LeadCall {
+  id: string;
+  status: CallStatus;
+  startedAt: string;
+  endedAt?: string | null;
+  duration: number;
+  callerNumber?: string;
+  followUpStatus?: string | null;
+  phoneNumber?: { id: string; number: string; label: string | null } | null;
+}
+
+export interface Lead {
+  id: string;
+  callId: string | null;
+  name: string | null;
+  phone: string;
+  email: string | null;
+  company: string | null;
+  description: string | null;
+  status: LeadStatus;
+  assignedUserId: string | null;
+  assignedUser?: { id: string; name: string } | null;
+  lastContactAt: string | null;
+  nextCallbackAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  call?: LeadCall | null;
+  _count?: { messages: number; notes: number };
+  aiSummary?: string | null;
+}
+
+export interface LeadDetail extends Lead {
+  messages: Message[];
+  notes: LeadNote[];
+}
+
+export type TimelineItem =
+  | { type: "message"; id: string; timestamp: string; data: { direction: MessageDirection; content: string; status: MessageStatus; isAutomated: boolean } }
+  | { type: "note"; id: string; timestamp: string; data: { body: string; user: { id: string; name: string } | null } }
+  | { type: "activity"; id: string; timestamp: string; data: { action: string; metadata: Record<string, unknown> | null; user: { id: string; name: string } | null } };
+
+export interface DashboardKpis {
+  totalCalls: number;
+  missedCalls: number;
+  answeredCalls: number;
+  recoveredLeads: number;
+  pendingCallbacks: number;
+  convertedLeads: number;
+  recoveryRate: number;
+  changes: {
+    totalCalls: number | null;
+    missedCalls: number | null;
+    recoveredLeads: number | null;
+    convertedLeads: number | null;
+    recoveryRate: number | null;
+  };
+  range: { from: string; to: string };
+}
+
+export interface ChartDay {
+  date: string;
+  incoming: number;
+  answered: number;
+  missed: number;
+  recoveredLeads: number;
+  convertedLeads: number;
+}
+
+export interface DashboardCharts {
+  daily: ChartDay[];
+  statusDistribution: { status: LeadStatus; count: number }[];
+  range: { from: string; to: string };
+}
+
+export interface ActivityItem {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+  user: { id: string; name: string } | null;
+}
+
+export interface PendingActions {
+  callbacks: { count: number; items: { id: string; name: string | null; phone: string; nextCallbackAt: string | null; assignedUser: { id: string; name: string } | null }[] };
+  unassignedLeads: { count: number; items: { id: string; name: string | null; phone: string; status: LeadStatus; createdAt: string }[] };
+  unansweredMessages: { count: number; items: { id: string; leadId: string | null; content: string; createdAt: string; lead: { id: string; name: string | null; phone: string } | null }[] };
+  failedMessages: { count: number; items: { id: string; leadId: string | null; content: string; errorCode: string | null; createdAt: string; lead: { id: string; name: string | null; phone: string } | null }[] };
+}
+
+export interface ThreadSummary {
+  lead: { id: string; name: string | null; phone: string; status: LeadStatus; assignedUser: { id: string; name: string } | null };
+  lastMessage: Message;
+  unreadCount: number;
+}
+
+export interface MessageTemplate {
+  id: string;
+  name: string;
+  language: "de" | "en";
+  body: string;
+  isDefault: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CompanySettings {
+  id: string;
+  name: string;
+  email: string;
+  timezone: string;
+  locale: "de" | "en";
+  country: string;
+  plan: string;
+  mode: OrgMode;
+}
+
+export type PhoneConnectionStatus = "demo" | "pending" | "connected" | "error";
+
+export interface PhoneNumberInfo {
+  id: string;
+  number: string;
+  label: string | null;
+  provider: string;
+  connectionStatus: PhoneConnectionStatus;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface NotificationPrefs {
+  newLeadAlerts: boolean;
+  incomingMessageAlerts: boolean;
+  failedDeliveryAlerts: boolean;
+  callbackReminders: boolean;
+}
+
+export interface SessionInfo {
+  id: string;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+  current: boolean;
+}

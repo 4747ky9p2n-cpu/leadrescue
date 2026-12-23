@@ -1,0 +1,462 @@
+// MissedLead – multi-tenant data model.
+// Every business record carries organizationId. See docs/ARCHITEKTUR.md, section 3.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrgMode {
+  demo
+  live
+}
+
+enum Plan {
+  starter
+  professional
+  business
+}
+
+enum SubscriptionStatus {
+  none
+  trialing
+  active
+  past_due
+  canceled
+}
+
+enum Role {
+  owner
+  admin
+  employee
+}
+
+enum PhoneConnectionStatus {
+  demo
+  pending
+  connected
+  error
+}
+
+enum CallStatus {
+  answered
+  missed
+  busy
+  declined
+  failed
+}
+
+enum CallDirection {
+  inbound
+  outbound
+}
+
+enum LeadStatus {
+  new
+  contacted
+  callback_scheduled
+  interested
+  converted
+  lost
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+}
+
+enum MessageStatus {
+  pending
+  sent
+  delivered
+  failed
+  received
+}
+
+enum AutomationStatus {
+  active
+  paused
+  needs_configuration
+  error
+}
+
+enum AutomationRunState {
+  queued
+  sending
+  sent
+  skipped
+  failed
+}
+
+enum WebhookStatus {
+  received
+  processed
+  ignored
+  failed
+}
+
+enum NotificationType {
+  new_lead
+  incoming_message
+  failed_delivery
+  callback_due
+  automation_error
+  team_invite
+}
+
+model Organization {
+  id                 String             @id @default(uuid())
+  name               String
+  email              String
+  plan               Plan               @default(starter)
+  subscriptionStatus SubscriptionStatus @default(none)
+  mode               OrgMode            @default(demo)
+  timezone           String             @default("Europe/Berlin")
+  locale             String             @default("de")
+  country            String             @default("DE")
+  notificationPrefs  Json?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  deletedAt          DateTime?
+
+  users          User[]
+  sessions       Session[]
+  phoneNumbers   PhoneNumber[]
+  calls          Call[]
+  leads          Lead[]
+  messages       Message[]
+  notes          LeadNote[]
+  templates      MessageTemplate[]
+  automations    Automation[]
+  automationRuns AutomationRun[]
+  excluded       ExcludedNumber[]
+  subscription   Subscription?
+  notifications  Notification[]
+  activityLogs   ActivityLog[]
+  usageCounters  UsageCounter[]
+
+  @@index([mode])
+}
+
+model User {
+  id             String    @id @default(uuid())
+  organizationId String
+  name           String
+  email          String    @unique
+  role           Role      @default(employee)
+  passwordHash   String
+  isActive       Boolean   @default(true)
+  emailVerified  Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sessions       Session[]
+  assignedLeads  Lead[]          @relation("LeadAssignee")
+  assignedCalls  Call[]          @relation("CallAssignee")
+  notes          LeadNote[]
+  notifications  Notification[]
+  activityLogs   ActivityLog[]
+
+  @@unique([organizationId, email])
+  @@index([organizationId, role])
+}
+
+model Session {
+  id             String    @id @default(uuid())
+  userId         String
+  organizationId String
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  userAgent      String?
+  createdAt      DateTime  @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([organizationId])
+}
+
+model PhoneNumber {
+  id                 String                @id @default(uuid())
+  organizationId     String
+  number             String                @unique
+  label              String?
+  provider           String                @default("twilio")
+  providerNumberId   String?
+  connectionStatus   PhoneConnectionStatus @default(demo)
+  active             Boolean               @default(true)
+  messagingServiceId String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  calls        Call[]
+
+  @@unique([provider, providerNumberId])
+  @@index([organizationId, active])
+}
+
+model Call {
+  id             String        @id @default(uuid())
+  organizationId String
+  phoneNumberId  String
+  callerNumber   String
+  callerName     String?
+  direction      CallDirection @default(inbound)
+  status         CallStatus
+  duration       Int           @default(0)
+  startedAt      DateTime
+  endedAt        DateTime?
+  providerCallId String?       @unique
+  parentCallId   String?
+  assignedUserId String?
+  followUpStatus String?
+  isDemo         Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phoneNumber    PhoneNumber     @relation(fields: [phoneNumberId], references: [id], onDelete: Restrict)
+  assignedUser   User?           @relation("CallAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  lead           Lead?
+  messages       Message[]
+  automationRuns AutomationRun[]
+
+  @@index([organizationId, startedAt])
+  @@index([organizationId, status])
+  @@index([organizationId, callerNumber])
+  @@index([organizationId, assignedUserId])
+}
+
+model Lead {
+  id                String     @id @default(uuid())
+  organizationId    String
+  callId            String?    @unique
+  name              String?
+  phone             String
+  email             String?
+  company           String?
+  description       String?
+  status            LeadStatus @default(new)
+  assignedUserId    String?
+  lastContactAt     DateTime?
+  nextCallbackAt    DateTime?
+  // AI output is stored separately and never overwrites verified customer data.
+  aiSummary         String?
+  aiCategory        String?
+  aiPriority        Int?
+  aiSuggestedAction String?
+  aiGeneratedAt     DateTime?
+  isDemo            Boolean    @default(true)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  call           Call?           @relation(fields: [callId], references: [id], onDelete: SetNull)
+  assignedUser   User?           @relation("LeadAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  messages       Message[]
+  notes          LeadNote[]
+  automationRuns AutomationRun[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, phone])
+  @@index([organizationId, assignedUserId])
+  @@index([organizationId, createdAt])
+  @@index([organizationId, nextCallbackAt])
+}
+
+model Message {
+  id                String           @id @default(uuid())
+  organizationId    String
+  leadId            String?
+  callId            String?
+  direction         MessageDirection
+  content           String
+  providerMessageId String?          @unique
+  status            MessageStatus
+  errorCode         String?
+  templateId        String?
+  isAutomated       Boolean          @default(false)
+  isDemo            Boolean          @default(true)
+  sentAt            DateTime?
+  readAt            DateTime?
+  createdAt         DateTime         @default(now())
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead         Lead?            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  call         Call?            @relation(fields: [callId], references: [id], onDelete: SetNull)
+  template     MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, leadId, createdAt])
+  @@index([organizationId, status])
+}
+
+model LeadNote {
+  id             String   @id @default(uuid())
+  organizationId String
+  leadId         String
+  userId         String
+  body           String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, leadId, createdAt])
+}
+
+model MessageTemplate {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String
+  language       String   @default("de")
+  body           String
+  isDefault      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages     Message[]
+  automations  Automation[]
+
+  @@index([organizationId, language])
+}
+
+model Automation {
+  id                String           @id @default(uuid())
+  organizationId    String
+  name              String           @default("Missed-call follow-up")
+  trigger           String           @default("call.missed")
+  messageTemplateId String?
+  enabled           Boolean          @default(false)
+  workingHours      Json?
+  settings          Json?
+  status            AutomationStatus @default(needs_configuration)
+  lastRunAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messageTemplate MessageTemplate? @relation(fields: [messageTemplateId], references: [id], onDelete: SetNull)
+  runs            AutomationRun[]
+
+  @@unique([organizationId, trigger])
+}
+
+model AutomationRun {
+  id             String             @id @default(uuid())
+  organizationId String
+  automationId   String
+  callId         String
+  leadId         String?
+  idempotencyKey String             @unique
+  state          AutomationRunState @default(queued)
+  reason         String?
+  scheduledAt    DateTime
+  executedAt     DateTime?
+  error          String?
+  createdAt      DateTime           @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  automation   Automation   @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  call         Call         @relation(fields: [callId], references: [id], onDelete: Cascade)
+  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, state, scheduledAt])
+  @@index([organizationId, callId])
+}
+
+model ExcludedNumber {
+  id             String   @id @default(uuid())
+  organizationId String
+  number         String
+  reason         String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, number])
+}
+
+model Subscription {
+  id                   String             @id @default(uuid())
+  organizationId       String             @unique
+  stripeCustomerId     String?            @unique
+  stripeSubscriptionId String?            @unique
+  plan                 Plan               @default(starter)
+  status               SubscriptionStatus @default(none)
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean            @default(false)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id             String           @id @default(uuid())
+  organizationId String
+  userId         String?
+  type           NotificationType
+  message        String
+  entityType     String?
+  entityId       String?
+  read           Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, read, createdAt])
+  @@index([userId, read])
+}
+
+model ActivityLog {
+  id             String   @id @default(uuid())
+  organizationId String
+  userId         String?
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, entityType, entityId])
+}
+
+model WebhookEvent {
+  id          String        @id @default(uuid())
+  provider    String
+  eventKey    String        @unique
+  payloadHash String?
+  status      WebhookStatus @default(received)
+  receivedAt  DateTime      @default(now())
+  processedAt DateTime?
+  error       String?
+}
+
+model UsageCounter {
+  id             String @id @default(uuid())
+  organizationId String
+  period         String
+  smsSent        Int    @default(0)
+  callsProcessed Int    @default(0)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, period])
+}
