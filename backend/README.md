@@ -6,6 +6,8 @@ REST API and database for MissedLead. See [../docs/ARCHITEKTUR.md](../docs/ARCHI
 - Multi-tenant: every record carries `organizationId`; the organization comes from the access token only
 - Roles: `owner`, `admin`, `employee` (employees see only leads assigned to them)
 - Demo mode: organizations start with `mode = demo`. No message is sent in demo mode.
+- Protection defaults: in production (`NODE_ENV=production`) demo organizations are read-only (`DEMO_READ_ONLY=true`)
+  and open registration is closed (`ALLOW_REGISTRATION=false`). Local development keeps both open for tests and seeding.
 
 ## Local start
 
@@ -60,6 +62,11 @@ Nothing is stored or sent until a provider is connected (Phase 3).
 
 ## Security
 
+- Read-only demo: with `DEMO_READ_ONLY=true`, every change request (POST, PATCH, DELETE) of a demo organization returns
+  `403 DEMO_READ_ONLY`, except signing out and ending one's own other sessions. Changing the shared demo password is
+  blocked as well. The web client shows a banner when `organization.readOnly` is true.
+- Registration: with `ALLOW_REGISTRATION=false`, `POST /auth/register` returns `403 REGISTRATION_DISABLED` before any
+  work is done.
 - Throttling: attempts are counted in the `AuthThrottle` table, so all serverless instances share them. A blocked
   request returns `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header before any password hash is computed.
   - Login: failed logins are counted per account email (limit 5) and per client IP (limit 20) in 15 minute windows.

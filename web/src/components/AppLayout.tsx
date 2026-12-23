@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  Info,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -346,6 +347,12 @@ export function AppLayout() {
         </header>
 
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {organization?.readOnly ? (
+            <p className="mb-4 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-xs leading-relaxed text-warning" role="note">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              {t("layout.readOnlyDemo")}
+            </p>
+          ) : null}
           <Suspense fallback={<LoadingBlock />}>
             <Outlet />
           </Suspense>

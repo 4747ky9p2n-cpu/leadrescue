@@ -21,6 +21,7 @@ export interface Organization {
   plan: string;
   subscriptionStatus?: string;
   mode: OrgMode;
+  readOnly?: boolean;
   locale: string;
   timezone: string;
   country?: string;

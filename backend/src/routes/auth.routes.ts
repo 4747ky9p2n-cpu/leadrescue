@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { authenticate, assertAuthenticated } from "../middleware/auth.js";
-import { badRequest, conflict, notFound, tooManyRequests, unauthorized } from "../lib/errors.js";
+import { badRequest, conflict, notFound, registrationDisabled, tooManyRequests, unauthorized } from "../lib/errors.js";
 import { parseBody } from "../lib/validation.js";
 import { createRefreshToken, hashToken, signAccessToken } from "../lib/security.js";
 import { env } from "../config/env.js";
@@ -136,6 +136,7 @@ async function issueSession(
 }
 
 router.post("/register", async (req, res) => {
+  if (!env.allowRegistration) throw registrationDisabled();
   const body = parseBody(registerSchema, req.body);
   const throttleRules = registerRules(req);
   await rejectWhenThrottled(res, throttleRules, "Too many registration attempts. Please try again later.");
@@ -211,6 +212,7 @@ router.post("/register", async (req, res) => {
         name: organization.name,
         plan: organization.plan,
         mode: organization.mode,
+        readOnly: env.demoReadOnly && organization.mode === "demo",
         locale: organization.locale,
         timezone: organization.timezone,
       },
@@ -249,6 +251,7 @@ router.post("/login", async (req, res) => {
         name: user.organization.name,
         plan: user.organization.plan,
         mode: user.organization.mode,
+        readOnly: env.demoReadOnly && user.organization.mode === "demo",
         locale: user.organization.locale,
         timezone: user.organization.timezone,
       },
@@ -327,6 +330,7 @@ router.get("/me", authenticate, async (req, res) => {
         plan: organization.plan,
         subscriptionStatus: organization.subscriptionStatus,
         mode: organization.mode,
+        readOnly: env.demoReadOnly && organization.mode === "demo",
         locale: organization.locale,
         timezone: organization.timezone,
         country: organization.country,

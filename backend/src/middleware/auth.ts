@@ -2,7 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 import type { OrgMode, Role } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { verifyAccessToken } from "../lib/security.js";
-import { forbidden, unauthorized } from "../lib/errors.js";
+import { demoReadOnly, forbidden, unauthorized } from "../lib/errors.js";
+import { env } from "../config/env.js";
 
 /**
  * Verifies the access token and loads the user on every request.
@@ -32,6 +33,12 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
 
   if (!user || !session || session.userId !== user.id || user.organization.deletedAt) {
     throw unauthorized("Session is no longer valid.");
+  }
+
+  // Read-only demo: block every change except sign-out and ending one's own other sessions.
+  if (env.demoReadOnly && user.organization.mode === "demo" && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const authSelfService = req.baseUrl === "/api/v1/auth" && req.path !== "/password/change";
+    if (!authSelfService) throw demoReadOnly();
   }
 
   req.user = {
