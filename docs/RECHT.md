@@ -30,7 +30,8 @@ aktivieren und archivieren:
 - OpenAI (KI, nur wenn `OPENAI_API_KEY` gesetzt ist)
 - Twilio (Telefonie/SMS, nur wenn eine Nummer verbunden wird)
 
-Mit jedem Kundenbetrieb: AVV nach Art. 28 DSGVO abschließen (Muster beim Anbieter anfordern/erstellen).
+Mit jedem Kundenbetrieb: AVV nach Art. 28 DSGVO abschließen. Vorlage zum Ausfüllen: [AVV.md](AVV.md) (Platzhalter
+eintragen, anwaltlich prüfen lassen; Datenbankregion `us-east-1` beachten bzw. auf EU-Region umziehen).
 
 ## 3. Weitere Pflichten
 

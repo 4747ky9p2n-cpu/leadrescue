@@ -8,7 +8,7 @@
 MissedLead verarbeitet für jeden Kundenbetrieb (Organisation) personenbezogene Daten von
 Anrufern und Mitarbeitern. Der Kundenbetrieb ist Verantwortlicher für die Daten seiner Anrufer
 und Mitarbeiter; der Betreiber von MissedLead ist Auftragsverarbeiter (AVV nach Art. 28 DSGVO
-mit jedem Kundenbetrieb schließen).
+mit jedem Kundenbetrieb schließen; Vorlage: [AVV.md](AVV.md)).
 
 | Datenkategorie | Beispiele | Zweck | Speicherort |
 |---|---|---|---|
