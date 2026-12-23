@@ -137,7 +137,9 @@ Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO
   stay available. Existing live organizations created before the trial field was added get `createdAt + 2 hours` as a
   one-time backfill. One free trial per business: `TrialClaim` stores a key per business e-mail domain (free mail
   providers use the full address); a new organization of a known business starts with an expired trial and must book a
-  plan right away. Without keys the billing page reports that billing is not configured; no payment is ever simulated. Plan limits
+  plan right away. About 30 minutes before a trial ends, the scheduler sends one reminder e-mail to active owners
+  (`trialReminderSentAt` prevents duplicates; skipped while RESEND_API_KEY is missing). Without keys the billing page
+  reports that billing is not configured; no payment is ever simulated. Plan limits
   (members, phone numbers, automations) come from `PLAN_CATALOG` in `src/lib/stripe.ts`; team invites enforce the member limit.
 - OpenAI (optional): set `OPENAI_API_KEY` and optionally `OPENAI_MODEL` (default `gpt-4o-mini`). Suggestions are shown as
   "KI-Vorschlag – nicht geprüft" and are never sent automatically. Without a key the manual workflow stays unchanged.
@@ -147,7 +149,8 @@ Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO
   Owners/admins connect the account in the app (Anfragen → Google-Konto verbinden). The read-only Gmail scope is used
   to load inbox mails of the last 7 days, store them as `CustomerRequest` rows (with `OPENAI_API_KEY`: AI summary, category
   and priority from redacted text) and assign them to team members. The scheduler endpoint syncs connected inboxes
-  every few minutes; `/requests` lists, assigns and updates them (`PATCH /requests/:id`). Without Google credentials the
+  every few minutes; `/requests` lists, searches (`?q=`), filters by status, assigns and updates them (`PATCH /requests/:id`).
+  `/auth/me` returns `newRequests` for the menu counter. Without Google credentials the
   connect button reports that Google is not configured. Inbound SMS requests need a connected Twilio number first.
   The Google refresh token is stored encrypted (AES-256-GCM, `v1:` format) via `src/lib/secrets.ts`. Set
   `TOKEN_ENCRYPTION_KEY` (32 random bytes as hex or base64, e.g. `openssl rand -hex 32`) in production; without it a key

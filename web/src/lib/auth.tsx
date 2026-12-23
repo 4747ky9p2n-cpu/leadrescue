@@ -6,6 +6,7 @@ interface MeResponse {
   user: User;
   organization: Organization;
   unreadNotifications: number;
+  newRequests?: number;
   features?: AuthFeatures;
 }
 
@@ -23,6 +24,7 @@ interface AuthContextValue {
   user: User | null;
   organization: Organization | null;
   unreadNotifications: number;
+  newRequests: number;
   features: AuthFeatures;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -37,12 +39,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [newRequests, setNewRequests] = useState(0);
   const [features, setFeatures] = useState<AuthFeatures>(DEFAULT_FEATURES);
 
   const applyMe = useCallback((me: MeResponse) => {
     setUser(me.user);
     setOrganization(me.organization);
     setUnreadNotifications(me.unreadNotifications ?? 0);
+    setNewRequests(me.newRequests ?? 0);
     if (me.features) setFeatures(me.features);
     setStatus("authenticated");
   }, []);
@@ -52,6 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setOrganization(null);
     setUnreadNotifications(0);
+    setNewRequests(0);
     setFeatures(DEFAULT_FEATURES);
     setStatus("anonymous");
   }, []);
@@ -116,6 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api<MeResponse>("/auth/me");
       setUnreadNotifications(res.data.unreadNotifications ?? 0);
+      setNewRequests(res.data.newRequests ?? 0);
     } catch {
       // Non-critical; keep the previous number.
     }
@@ -139,8 +145,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [status, organization?.trialEndsAt, organization?.billingRequired, organization?.subscriptionStatus, refreshMe]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, organization, unreadNotifications, features, login, logout, refreshUnread, refreshMe }),
-    [status, user, organization, unreadNotifications, features, login, logout, refreshUnread, refreshMe],
+    () => ({ status, user, organization, unreadNotifications, newRequests, features, login, logout, refreshUnread, refreshMe }),
+    [status, user, organization, unreadNotifications, newRequests, features, login, logout, refreshUnread, refreshMe],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -83,7 +83,7 @@ function BrandMark({ compact }: { compact?: boolean }) {
 }
 
 export function AppLayout() {
-  const { user, organization, unreadNotifications, logout } = useAuth();
+  const { user, organization, unreadNotifications, newRequests, logout } = useAuth();
   const { t, locale, setLocale } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
@@ -208,7 +208,17 @@ export function AppLayout() {
                                 {t("nav.soon")}
                               </span>
                             ) : null}
+                            {item.to === "/requests" && newRequests > 0 ? (
+                              <span
+                                className="flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[10px] font-semibold text-white"
+                                title={t("nav.newRequests")}
+                              >
+                                {newRequests > 99 ? "99+" : newRequests}
+                              </span>
+                            ) : null}
                           </>
+                        ) : item.to === "/requests" && newRequests > 0 ? (
+                          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-danger" title={t("nav.newRequests")} />
                         ) : null}
                       </NavLink>
                     </li>
@@ -239,6 +249,13 @@ export function AppLayout() {
               <LogOut className="h-4 w-4" aria-hidden />
             </button>
           </div>
+          {!collapsed ? (
+            <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[10px] text-white/40">
+              <Link to="/impressum" className="hover:text-white/80">{t("legal.impressum")}</Link>
+              <Link to="/datenschutz" className="hover:text-white/80">{t("legal.datenschutz")}</Link>
+              <Link to="/agb" className="hover:text-white/80">{t("legal.agb")}</Link>
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => setCollapsed((value) => !value)}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Info, Mail, RefreshCw, Unlink } from "lucide-react";
-import { api, ApiError } from "../lib/api";
+import { Info, Mail, RefreshCw, Search, Unlink, X } from "lucide-react";
+import { api, ApiError, buildQuery } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { formatDateTime } from "../lib/format";
@@ -18,11 +18,16 @@ const STATUSES: CustomerRequestStatus[] = ["new", "in_progress", "done"];
 const CATEGORIES = ["offer", "appointment", "complaint", "invoice", "other"];
 
 export function RequestsPage() {
-  const { organization, user } = useAuth();
+  const { organization, user, refreshUnread } = useAuth();
   const { t, locale } = useI18n();
   const timeZone = organization?.timezone;
   const [searchParams, setSearchParams] = useSearchParams();
   const googleResult = searchParams.get("google");
+  const q = searchParams.get("q") ?? "";
+  const statusParam = searchParams.get("status") ?? "";
+  const statusFilter: CustomerRequestStatus | "" = STATUSES.includes(statusParam as CustomerRequestStatus)
+    ? (statusParam as CustomerRequestStatus)
+    : "";
 
   const [requests, setRequests] = useState<CustomerRequest[]>([]);
   const [google, setGoogle] = useState<GoogleIntegrationStatus | null>(null);
@@ -34,6 +39,29 @@ export function RequestsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState(q);
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
+
+  const updateParams = useCallback(
+    (patch: Record<string, string | undefined>) => {
+      const next = new URLSearchParams(searchParams);
+      for (const [key, value] of Object.entries(patch)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
+  // Debounced search -> URL.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const trimmed = searchInput.trim();
+      if (trimmed !== q) updateParams({ q: trimmed || undefined });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, q, updateParams]);
 
   const isOwnerOrAdmin = user?.role === "owner" || user?.role === "admin";
   const isLive = organization?.mode === "live";
@@ -44,21 +72,24 @@ export function RequestsPage() {
     setLoading(true);
     setError(null);
     try {
+      const qs = buildQuery({ q: q || undefined, status: statusFilter || undefined });
       const [requestsRes, integrationsRes, teamRes] = await Promise.all([
-        api<CustomerRequest[]>("/requests"),
+        api<CustomerRequest[]>(`/requests${qs}`),
         api<{ google: GoogleIntegrationStatus }>("/integrations"),
         api<TeamMember[]>("/team").catch(() => ({ data: [] as TeamMember[] })),
       ]);
       setRequests(requestsRes.data);
+      setStatusCounts((requestsRes.meta?.statusCounts as Record<string, number> | undefined) ?? {});
       setGoogle(integrationsRes.data.google);
       setAiConfigured(integrationsRes.meta?.aiConfigured !== false);
       setTeam(teamRes.data);
+      void refreshUnread();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("requests.loadError"));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [q, statusFilter, t, refreshUnread]);
 
   useEffect(() => {
     void load();
@@ -125,6 +156,12 @@ export function RequestsPage() {
     try {
       const res = await api<CustomerRequest>(`/requests/${id}`, { method: "PATCH", body: patch });
       setRequests((items) => items.map((item) => (item.id === id ? res.data : item)));
+      setStatusCounts((counts) => {
+        const previous = requests.find((item) => item.id === id)?.status;
+        if (!previous || previous === res.data.status) return counts;
+        return { ...counts, [previous]: Math.max(0, (counts[previous] ?? 0) - 1), [res.data.status]: (counts[res.data.status] ?? 0) + 1 };
+      });
+      void refreshUnread();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : t("requests.updateError"));
     }
@@ -209,6 +246,53 @@ export function RequestsPage() {
         <p className="mt-3 text-xs text-muted">{t("google.autoSync")}</p>
       </div>
 
+      {/* Search and status filter */}
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative w-full sm:max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden />
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder={t("requests.searchPlaceholder")}
+            aria-label={t("requests.searchPlaceholder")}
+            className="input h-10 w-full pl-9 pr-9"
+          />
+          {searchInput ? (
+            <button
+              type="button"
+              onClick={() => setSearchInput("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-muted hover:bg-bg hover:text-ink"
+              aria-label={t("common.close")}
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("requests.statusLabel")}>
+          {(["", ...STATUSES] as (CustomerRequestStatus | "")[]).map((value) => {
+            const active = statusFilter === value;
+            const count =
+              value === ""
+                ? Object.values(statusCounts).reduce((sum, n) => sum + n, 0)
+                : statusCounts[value] ?? 0;
+            return (
+              <button
+                key={value || "all"}
+                type="button"
+                aria-pressed={active}
+                onClick={() => updateParams({ status: value || undefined })}
+                className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+                  active ? "border-navy-900 bg-navy-900 text-white" : "border-line bg-white text-muted hover:text-ink"
+                }`}
+              >
+                {value === "" ? t("requests.filter.all") : t(`requests.status.${value}`)} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {notice ? (
         <p className="mb-5 flex items-start gap-2 rounded-xl border border-line bg-brand-50 px-4 py-3 text-sm leading-relaxed text-brand-700" role="status">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -227,7 +311,7 @@ export function RequestsPage() {
       ) : error && requests.length === 0 ? (
         <ErrorBlock message={error} onRetry={() => setReloadKey((key) => key + 1)} />
       ) : requests.length === 0 ? (
-        <div className="card p-8 text-center text-sm text-muted">{t("requests.empty")}</div>
+        <div className="card p-8 text-center text-sm text-muted">{q || statusFilter ? t("requests.noMatches") : t("requests.empty")}</div>
       ) : (
         <div className="space-y-4">
           {requests.map((request) => {

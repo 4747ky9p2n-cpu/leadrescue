@@ -116,6 +116,7 @@ model Organization {
   plan               Plan               @default(starter)
   subscriptionStatus SubscriptionStatus @default(none)
   trialEndsAt        DateTime?
+  trialReminderSentAt DateTime?
   mode               OrgMode            @default(demo)
   timezone           String             @default("Europe/Berlin")
   locale             String             @default("de")

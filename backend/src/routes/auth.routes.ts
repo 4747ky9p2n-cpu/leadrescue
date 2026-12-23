@@ -563,10 +563,17 @@ router.post("/logout", async (req, res) => {
 
 router.get("/me", authenticate, async (req, res) => {
   const auth = assertAuthenticated(req);
-  const [user, organization, unreadNotifications] = await Promise.all([
+  const [user, organization, unreadNotifications, newRequests] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: auth.id } }),
     prisma.organization.findUniqueOrThrow({ where: { id: auth.organizationId } }),
     prisma.notification.count({ where: { organizationId: auth.organizationId, read: false } }),
+    prisma.customerRequest.count({
+      where: {
+        organizationId: auth.organizationId,
+        status: "new",
+        ...(auth.role === "employee" ? { assignedUserId: auth.id } : {}),
+      },
+    }),
   ]);
   res.json({
     data: {
@@ -587,6 +594,7 @@ router.get("/me", authenticate, async (req, res) => {
         country: organization.country,
       },
       unreadNotifications,
+      newRequests,
       // Which optional integrations are actually configured on this server.
       features: {
         ai: env.aiConfigured,

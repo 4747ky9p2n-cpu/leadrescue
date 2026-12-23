@@ -14,7 +14,7 @@ export interface EmailMessage {
 export async function sendEmail(message: EmailMessage): Promise<{ sent: boolean }> {
   if (!env.resendApiKey) return { sent: false };
   try {
-    const res = await fetch("https://api.resend.com/emails", {
+    const res = await fetch(`${env.resendApiBase}/emails`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${env.resendApiKey}`,

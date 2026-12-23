@@ -33,6 +33,8 @@ export const env = {
   resendApiKey: process.env.RESEND_API_KEY ?? "",
   emailFrom: process.env.EMAIL_FROM ?? "MissedLead <onboarding@resend.dev>",
   emailConfigured: Boolean(process.env.RESEND_API_KEY),
+  // Overridable for tests with a local mock (never set in production).
+  resendApiBase: (process.env.RESEND_API_BASE_URL ?? "https://api.resend.com").replace(/\/+$/, ""),
   // Telephony and SMS via Twilio. Without credentials, no call or SMS is handled.
   twilioAccountSid: process.env.TWILIO_ACCOUNT_SID ?? "",
   twilioAuthToken: process.env.TWILIO_AUTH_TOKEN ?? "",

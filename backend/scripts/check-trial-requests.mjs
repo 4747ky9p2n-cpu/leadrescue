@@ -40,7 +40,7 @@ const GOOGLE_REFRESH = "1//mock-refresh-secret-0123456789";
 const MAIL_BODY =
   "Guten Tag, ich bin Max Kunde. Wir brauchen ein Angebot für eine neue Heizung. " +
   "Bitte unter kunde@kunde.example oder +491701234501 melden.";
-const mock = { tokenRequests: [], stripeCheckouts: [], aiRequests: [], gmailCalls: [] };
+const mock = { tokenRequests: [], stripeCheckouts: [], aiRequests: [], gmailCalls: [], emails: [] };
 const mockServer = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => { raw += chunk; });
@@ -96,6 +96,11 @@ const mockServer = http.createServer((req, res) => {
         choices: [{ message: { content: JSON.stringify({ summary: "Kunde möchte ein Angebot für eine neue Heizung.", category: "offer", priority: 3 }) } }],
       });
     }
+    if (req.method === "POST" && url === "/emails") {
+      const payload = JSON.parse(raw);
+      mock.emails.push(payload);
+      return respond(200, { id: `email_${mock.emails.length}` });
+    }
     if (req.method === "POST" && url === "/v1/customers") {
       return respond(200, { id: "cus_trial_test" });
     }
@@ -112,6 +117,7 @@ const mockPort = mockServer.address().port;
 /* ----------------------------- Backend process ---------------------------- */
 
 const TOKEN_KEY = crypto.randomBytes(32).toString("hex");
+const CRON_SECRET = crypto.randomBytes(24).toString("hex");
 const REDIRECT_URI = `${BASE}/api/v1/integrations/google/callback`;
 const childEnv = { ...process.env };
 delete childEnv.DEMO_READ_ONLY;
@@ -139,7 +145,10 @@ Object.assign(childEnv, {
   GOOGLE_OPENID_BASE_URL: `http://127.0.0.1:${mockPort}/openid`,
   GOOGLE_API_BASE_URL: `http://127.0.0.1:${mockPort}`,
   TOKEN_ENCRYPTION_KEY: TOKEN_KEY,
-  CRON_SECRET: crypto.randomBytes(24).toString("hex"),
+  RESEND_API_KEY: "re_test_mock_key",
+  RESEND_API_BASE_URL: `http://127.0.0.1:${mockPort}`,
+  EMAIL_FROM: "MissedLead <test@missedlead.test>",
+  CRON_SECRET,
   DISABLE_LOCAL_WORKER: "true",
 });
 const tsxBin = path.join(backendDir, "node_modules", ".bin", "tsx");
@@ -354,6 +363,28 @@ try {
     const disconnect = await call("DELETE", "/api/v1/integrations/google", token1);
     const integrationAfterDelete = await prisma.integration.findUnique({ where: { organizationId_provider: { organizationId: org1.id, provider: "google" } } });
     check("disconnect removes the stored Google tokens", disconnect.status === 204 && integrationAfterDelete === null, `${disconnect.status}`);
+
+    /* ------------- 5. Trial reminder e-mail 30 minutes before the end ---------- */
+    const org3Id = third.json?.data?.organization?.id;
+    await prisma.organization.update({ where: { id: org3Id }, data: { trialEndsAt: new Date(Date.now() + 20 * 60_000) } });
+    mock.emails.length = 0;
+    const cronCall = async () => {
+      const res = await fetch(BASE + "/api/v1/internal/cron", { method: "POST", headers: { "X-Cron-Secret": CRON_SECRET } });
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { json = text; }
+      return { status: res.status, json, text };
+    };
+    const cron1 = await cronCall();
+    check("cron sends one trial reminder within the last 30 minutes", cron1.status === 200 && cron1.json?.meta?.trialReminders?.sent === 1 && mock.emails.length === 1, `${cron1.status} ${JSON.stringify(cron1.json?.meta)} / ${mock.emails.length}`);
+    const reminder = mock.emails[0];
+    check("reminder goes to the owner with a 30-minute subject", reminder?.to?.length === 1 && reminder.to[0] === otherEmail && /30 Minuten/.test(reminder?.subject ?? ""), JSON.stringify({ to: reminder?.to, subject: reminder?.subject }));
+    check("reminder links to billing and names the organization", typeof reminder?.text === "string" && reminder.text.includes(`${WEB_URL}/billing`) && reminder.text.includes("Anderer Betrieb GmbH") && reminder.text.includes("gesperrt"), String(reminder?.text).slice(0, 200));
+    check("owner with trial longer than 30 minutes gets no reminder", !mock.emails.some((mail) => mail.to?.includes(email1)));
+    const org3After = await prisma.organization.findUnique({ where: { id: org3Id } });
+    check("reminder is marked as sent", Boolean(org3After?.trialReminderSentAt));
+    const cron2 = await cronCall();
+    check("second cron run does not send the reminder again", cron2.status === 200 && cron2.json?.meta?.trialReminders?.sent === 0 && mock.emails.length === 1, `${JSON.stringify(cron2.json?.meta)} / ${mock.emails.length}`);
 
     console.log(failures === 0 ? "\nALL TRIAL/REQUEST CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
     process.exitCode = failures === 0 ? 0 : 1;

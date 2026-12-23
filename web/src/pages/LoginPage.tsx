@@ -5,6 +5,7 @@ import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { ApiError } from "../lib/api";
 import { Spinner } from "../components/ui";
+import { LegalLinks } from "../components/LegalLinks";
 
 const DEMO_EMAIL = "owner@demo.missedlead.de";
 const DEMO_PASSWORD = "Demo1234!";
@@ -223,6 +224,7 @@ export function LoginPage() {
             </div>
 
             <p className="mt-6 text-center text-xs text-muted">{t("login.footerNote")}</p>
+            <LegalLinks className="mt-4" />
           </div>
         </div>
       </div>

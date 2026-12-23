@@ -20,6 +20,9 @@ const BillingPage = lazy(() => import("./pages/BillingPage").then((m) => ({ defa
 const InvitePage = lazy(() => import("./pages/InvitePage").then((m) => ({ default: m.InvitePage })));
 const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage").then((m) => ({ default: m.ForgotPasswordPage })));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage").then((m) => ({ default: m.ResetPasswordPage })));
+const ImpressumPage = lazy(() => import("./pages/LegalPages").then((m) => ({ default: m.ImpressumPage })));
+const DatenschutzPage = lazy(() => import("./pages/LegalPages").then((m) => ({ default: m.DatenschutzPage })));
+const AgbPage = lazy(() => import("./pages/LegalPages").then((m) => ({ default: m.AgbPage })));
 
 function RequireAuth() {
   const { status } = useAuth();
@@ -45,6 +48,9 @@ export default function App() {
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/impressum" element={<ImpressumPage />} />
+      <Route path="/datenschutz" element={<DatenschutzPage />} />
+      <Route path="/agb" element={<AgbPage />} />
       <Route element={<RequireAuth />}>
         <Route element={<AppLayout />}>
           <Route index element={<DashboardPage />} />

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Megaphone } from "lucide-react";
 import { useI18n } from "../lib/i18n";
+import { LegalLinks } from "./LegalLinks";
 
 /** Centered card layout for public account pages (invite, password reset). */
 export function AuthShell({ children }: { children: ReactNode }) {
@@ -33,6 +34,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
       </div>
       <div className="mx-auto flex w-full max-w-[460px] flex-1 flex-col justify-center py-8">
         <div className="card p-6 sm:p-8">{children}</div>
+      </div>
+      <div className="mx-auto w-full max-w-[460px] pb-2">
+        <LegalLinks />
       </div>
     </div>
   );

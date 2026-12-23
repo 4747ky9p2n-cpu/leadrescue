@@ -36,18 +36,38 @@ router.get("/", async (req, res) => {
   const auth = assertAuthenticated(req);
   const status = typeof req.query.status === "string" && ["new", "in_progress", "done"].includes(req.query.status) ? req.query.status : undefined;
   const assignedTo = typeof req.query.assignedTo === "string" && req.query.assignedTo ? req.query.assignedTo : undefined;
+  const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
   const employee = isEmployee(req);
-  const requests = await prisma.customerRequest.findMany({
-    where: {
-      organizationId: auth.organizationId,
-      ...(status ? { status } : {}),
-      ...(employee ? { assignedUserId: auth.id } : assignedTo ? { assignedUserId: assignedTo } : {}),
-    },
-    orderBy: [{ receivedAt: "desc" }],
-    take: 100,
-    select: requestSelect,
-  });
-  res.json({ data: requests, meta: responseMeta(req, { aiConfigured: env.aiConfigured }) });
+  const scope = {
+    organizationId: auth.organizationId,
+    ...(employee ? { assignedUserId: auth.id } : assignedTo ? { assignedUserId: assignedTo } : {}),
+  };
+  const [requests, countRows] = await Promise.all([
+    prisma.customerRequest.findMany({
+      where: {
+        ...scope,
+        ...(status ? { status } : {}),
+        ...(q
+          ? {
+              OR: [
+                { fromName: { contains: q, mode: "insensitive" as const } },
+                { fromAddress: { contains: q, mode: "insensitive" as const } },
+                { subject: { contains: q, mode: "insensitive" as const } },
+                { summary: { contains: q, mode: "insensitive" as const } },
+                { body: { contains: q, mode: "insensitive" as const } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ receivedAt: "desc" }],
+      take: 100,
+      select: requestSelect,
+    }),
+    prisma.customerRequest.groupBy({ by: ["status"], where: scope, _count: { _all: true } }),
+  ]);
+  const statusCounts: Record<string, number> = { new: 0, in_progress: 0, done: 0 };
+  for (const row of countRows) statusCounts[row.status] = row._count._all;
+  res.json({ data: requests, meta: responseMeta(req, { aiConfigured: env.aiConfigured, statusCounts }) });
 });
 
 const patchSchema = z.object({
