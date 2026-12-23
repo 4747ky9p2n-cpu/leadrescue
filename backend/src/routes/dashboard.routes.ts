@@ -63,13 +63,12 @@ interface RangeCounts {
 
 async function countRange(req: Request, from: Date, to: Date): Promise<RangeCounts> {
   const leadsWhere = leadScope(req);
-  const callsWhere = callScope(req);
+  const callsInRange = { ...callScope(req), startedAt: { gte: from, lt: to } };
 
-  const [calls, recoveredLeads, convertedLeads] = await Promise.all([
-    prisma.call.findMany({
-      where: { ...callsWhere, startedAt: { gte: from, lt: to } },
-      select: { status: true },
-    }),
+  // Counts run in the database; no call rows are sent to the function.
+  const [totalCalls, answeredCalls, recoveredLeads, convertedLeads] = await Promise.all([
+    prisma.call.count({ where: callsInRange }),
+    prisma.call.count({ where: { ...callsInRange, status: "answered" } }),
     prisma.lead.count({
       where: {
         ...leadsWhere,
@@ -83,8 +82,6 @@ async function countRange(req: Request, from: Date, to: Date): Promise<RangeCoun
     }),
   ]);
 
-  const totalCalls = calls.length;
-  const answeredCalls = calls.filter((call) => call.status === "answered").length;
   // A missed call is every inbound call that was not answered (missed, busy, declined, failed).
   // This matches the set that triggers the automation and keeps the recovery rate at or below 100 %.
   const missedCalls = totalCalls - answeredCalls;

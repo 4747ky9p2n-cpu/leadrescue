@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
-import { Avatar } from "./ui";
+import { Avatar, LoadingBlock } from "./ui";
 
 interface NavItem {
   to: string;
@@ -346,7 +346,9 @@ export function AppLayout() {
         </header>
 
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          <Outlet />
+          <Suspense fallback={<LoadingBlock />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

@@ -1,16 +1,19 @@
+import { lazy } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { AppLayout } from "./components/AppLayout";
 import { LoadingBlock } from "./components/ui";
 import { useAuth } from "./lib/auth";
 import { LoginPage } from "./pages/LoginPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { CallsPage } from "./pages/CallsPage";
-import { LeadsPage } from "./pages/LeadsPage";
-import { LeadDetailPage } from "./pages/LeadDetailPage";
-import { MessagesPage } from "./pages/MessagesPage";
-import { TeamPage } from "./pages/TeamPage";
-import { SettingsPage } from "./pages/settings/SettingsPage";
-import { PlaceholderPage } from "./pages/PlaceholderPage";
+
+// Pages load on demand so the login screen and app shell stay small.
+const DashboardPage = lazy(() => import("./pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
+const CallsPage = lazy(() => import("./pages/CallsPage").then((m) => ({ default: m.CallsPage })));
+const LeadsPage = lazy(() => import("./pages/LeadsPage").then((m) => ({ default: m.LeadsPage })));
+const LeadDetailPage = lazy(() => import("./pages/LeadDetailPage").then((m) => ({ default: m.LeadDetailPage })));
+const MessagesPage = lazy(() => import("./pages/MessagesPage").then((m) => ({ default: m.MessagesPage })));
+const TeamPage = lazy(() => import("./pages/TeamPage").then((m) => ({ default: m.TeamPage })));
+const SettingsPage = lazy(() => import("./pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const PlaceholderPage = lazy(() => import("./pages/PlaceholderPage").then((m) => ({ default: m.PlaceholderPage })));
 
 function RequireAuth() {
   const { status } = useAuth();
