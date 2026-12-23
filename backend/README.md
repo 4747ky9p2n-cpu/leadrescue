@@ -90,6 +90,11 @@ e.g. `https://missedlead-api.vercel.app`) and `CRON_SECRET`. Without Twilio cred
 1. Connect a number to a live organization: `npm run phone:connect -- --email owner@kunde.de --number +4930123456 --forwarding +491701234567`.
 2. In Twilio set the Voice webhook to `POST {WEBHOOK_BASE_URL}/webhooks/twilio/voice` and the Messaging webhook to `POST {WEBHOOK_BASE_URL}/webhooks/twilio/message`.
 3. Schedule `POST {WEBHOOK_BASE_URL}/api/v1/internal/cron` every minute with header `X-Cron-Secret: $CRON_SECRET` (any scheduler; Vercel Hobby cron runs only daily). Locally the dev server processes due runs every 15 s itself.
+   The included GitHub Actions workflow `.github/workflows/scheduler.yml` does this without an extra service: add the
+   repository secret `CRON_SECRET` (same value as in Vercel); optional repository variable `CRON_URL` (default
+   `https://missedlead-api.vercel.app/api/v1/internal/cron`). GitHub starts scheduled workflows only about every
+   5 minutes, so each scheduled job calls the endpoint once per minute for 6 minutes. Manual start: Actions →
+   Scheduler → Run workflow (one call). Scheduled workflows pause after 60 days without repository changes.
 
 Flow: incoming call -> `<Dial>` to the forwarding number (20 s) -> `voice-status`. Answered calls produce no SMS. Missed calls
 create a lead and queue one automation run per call (idempotency key, `WebhookEvent` claim). The worker re-checks live mode,

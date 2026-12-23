@@ -1,0 +1,49 @@
+name: Scheduler
+
+on:
+  # GitHub does not run scheduled workflows more often than about every 5 minutes.
+  # Each scheduled run calls the cron endpoint once per minute for 6 minutes,
+  # so due SMS runs are processed continuously while the workflow is active.
+  schedule:
+    - cron: "*/5 * * * *"
+  # Manual start: Actions -> Scheduler -> Run workflow (calls the endpoint once).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduler
+  cancel-in-progress: false
+
+jobs:
+  call-cron:
+    name: Call internal cron endpoint
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - name: Call cron endpoint every minute
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          # Optional repository variable CRON_URL; defaults to the production API.
+          CRON_URL: ${{ vars.CRON_URL || 'https://missedlead-api.vercel.app/api/v1/internal/cron' }}
+          # Scheduled runs: 6 calls, one minute apart. Manual runs: a single call.
+          CALLS: ${{ github.event_name == 'schedule' && '6' || '1' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "::error::Repository secret CRON_SECRET is not set. Add it in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          for i in $(seq 1 "${CALLS}"); do
+            echo "Call ${i}/${CALLS} at $(date -u +%H:%M:%S) UTC"
+            curl --silent --show-error --max-time 60 --fail-with-body \
+              --request POST \
+              --header "X-Cron-Secret: ${CRON_SECRET}" \
+              --header "Content-Type: application/json" \
+              "${CRON_URL}"
+            echo
+            if [ "$i" -lt "${CALLS}" ]; then
+              sleep 60
+            fi
+          done
