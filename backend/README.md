@@ -95,3 +95,5 @@ The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) fro
 - `npm run typecheck` – TypeScript check
 - `npm run db:local` – local PostgreSQL via `embedded-postgres` (data in `.pgdata`)
 - `npm run db:push`, `npm run db:seed -- --reset`
+- `npm run test:smoke` – API smoke check against a running dev backend on port 4100 (with seeded local data)
+- `npm run test:readonly` – starts its own backend on port 4199 with `NODE_ENV=production` defaults and checks read-only demo data and closed registration (needs local Postgres with seeded demo data)
