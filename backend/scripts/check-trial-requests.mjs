@@ -183,6 +183,14 @@ async function call(method, pathName, token, body) {
   return { status: res.status, json, text };
 }
 
+async function callCron() {
+  const res = await fetch(BASE + "/api/v1/internal/cron", { method: "POST", headers: { "X-Cron-Secret": CRON_SECRET } });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { json = text; }
+  return { status: res.status, json, text };
+}
+
 async function createOrgInvite(email) {
   const token = crypto.randomBytes(32).toString("base64url");
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
@@ -360,6 +368,20 @@ try {
     const unknownMember = await call("PATCH", `/api/v1/requests/${request.id}`, token1, { assignedUserId: crypto.randomUUID() });
     check("assigning an unknown team member is rejected (400)", unknownMember.status === 400, unknownMember.text.slice(0, 160));
 
+    /* ------ 4b. Scheduler cron triggers the Google sync automatically --------- */
+    await prisma.integration.update({
+      where: { organizationId_provider: { organizationId: org1.id, provider: "google" } },
+      data: { lastSyncedAt: null },
+    });
+    const gmailBefore = mock.gmailCalls.length;
+    const cronGoogle = await callCron();
+    const integrationAfterCron = await prisma.integration.findUnique({
+      where: { organizationId_provider: { organizationId: org1.id, provider: "google" } },
+      select: { lastSyncedAt: true },
+    });
+    check("scheduler cron syncs connected Google inbox automatically", cronGoogle.status === 200 && cronGoogle.json?.meta?.google?.synced === 1 && cronGoogle.json?.meta?.google?.failed === 0 && mock.gmailCalls.length > gmailBefore && Boolean(integrationAfterCron?.lastSyncedAt), `${cronGoogle.status} ${JSON.stringify(cronGoogle.json?.meta)} gmailCalls=${mock.gmailCalls.length}/${gmailBefore}`);
+    check("cron run before the reminder window sends no reminder", cronGoogle.json?.meta?.trialReminders?.sent === 0 && mock.emails.length === 0, JSON.stringify(cronGoogle.json?.meta?.trialReminders));
+
     const disconnect = await call("DELETE", "/api/v1/integrations/google", token1);
     const integrationAfterDelete = await prisma.integration.findUnique({ where: { organizationId_provider: { organizationId: org1.id, provider: "google" } } });
     check("disconnect removes the stored Google tokens", disconnect.status === 204 && integrationAfterDelete === null, `${disconnect.status}`);
@@ -368,14 +390,7 @@ try {
     const org3Id = third.json?.data?.organization?.id;
     await prisma.organization.update({ where: { id: org3Id }, data: { trialEndsAt: new Date(Date.now() + 20 * 60_000) } });
     mock.emails.length = 0;
-    const cronCall = async () => {
-      const res = await fetch(BASE + "/api/v1/internal/cron", { method: "POST", headers: { "X-Cron-Secret": CRON_SECRET } });
-      const text = await res.text();
-      let json = null;
-      try { json = JSON.parse(text); } catch { json = text; }
-      return { status: res.status, json, text };
-    };
-    const cron1 = await cronCall();
+    const cron1 = await callCron();
     check("cron sends one trial reminder within the last 30 minutes", cron1.status === 200 && cron1.json?.meta?.trialReminders?.sent === 1 && mock.emails.length === 1, `${cron1.status} ${JSON.stringify(cron1.json?.meta)} / ${mock.emails.length}`);
     const reminder = mock.emails[0];
     check("reminder goes to the owner with a 30-minute subject", reminder?.to?.length === 1 && reminder.to[0] === otherEmail && /30 Minuten/.test(reminder?.subject ?? ""), JSON.stringify({ to: reminder?.to, subject: reminder?.subject }));
@@ -383,7 +398,7 @@ try {
     check("owner with trial longer than 30 minutes gets no reminder", !mock.emails.some((mail) => mail.to?.includes(email1)));
     const org3After = await prisma.organization.findUnique({ where: { id: org3Id } });
     check("reminder is marked as sent", Boolean(org3After?.trialReminderSentAt));
-    const cron2 = await cronCall();
+    const cron2 = await callCron();
     check("second cron run does not send the reminder again", cron2.status === 200 && cron2.json?.meta?.trialReminders?.sent === 0 && mock.emails.length === 1, `${JSON.stringify(cron2.json?.meta)} / ${mock.emails.length}`);
 
     console.log(failures === 0 ? "\nALL TRIAL/REQUEST CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
