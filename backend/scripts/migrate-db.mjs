@@ -4,142 +4,193 @@
 //
 // Usage:
 //   SOURCE_DATABASE_URL="postgresql://..." TARGET_DATABASE_URL="postgresql://..." \
-//     node scripts/migrate-db.mjs
+//     node scripts/migrate-db.mjs --dry-run    Read-only check; writes nothing.
+//   SOURCE_DATABASE_URL="postgresql://..." TARGET_DATABASE_URL="postgresql://..." \
+//     node scripts/migrate-db.mjs              Real copy; writes to the target only.
 //
 // Both URLs must be UNPOOLED (direct) connection strings.
-// The target schema is created with `prisma db push`. The target tables must be empty.
-// Nothing is written to the source. The target copy runs in one transaction.
+// Checks run in both modes: Postgres major version, Vercel function region (fra1),
+// target schema and target emptiness. The real run needs a fresh backup from
+// backup-db.mjs that matches the current source row counts, then creates the target schema
+// with `prisma db push`, copies all tables in one transaction, resets sequences and
+// verifies row counts. Source connections are read-only in both modes.
 
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
-import pg from "pg";
+import {
+  backendDir,
+  checkVercelRegion,
+  clientFor,
+  columnSignature,
+  columnsOf,
+  enumCount,
+  fail,
+  hostOf,
+  insertRows,
+  listBackupFiles,
+  makeReadOnly,
+  orderTables,
+  parseDbUrl,
+  publicTables,
+  readBackup,
+  resetSequences,
+  serverVersion,
+  tableCounts,
+} from "./lib/pg-tools.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const backendDir = path.resolve(here, "..");
-
+const dryRun = process.argv.includes("--dry-run") || process.env.DRY_RUN === "1";
 const sourceUrl = process.env.SOURCE_DATABASE_URL;
 const targetUrl = process.env.TARGET_DATABASE_URL;
 
-function fail(message) {
-  console.error("ERROR: " + message);
-  process.exit(1);
-}
-
 if (!sourceUrl || !targetUrl) fail("Set SOURCE_DATABASE_URL and TARGET_DATABASE_URL (both unpooled).");
 if (sourceUrl === targetUrl) fail("SOURCE_DATABASE_URL and TARGET_DATABASE_URL are identical.");
-for (const [name, value] of [["SOURCE_DATABASE_URL", sourceUrl], ["TARGET_DATABASE_URL", targetUrl]]) {
-  let host = "";
-  try { host = new URL(value).hostname; } catch { fail(name + " is not a valid URL."); }
-  if (host.includes("-pooler")) fail(name + " is a pooled connection string. Use the unpooled/direct string.");
-}
-
-function clientFor(url) {
-  const host = new URL(url).hostname;
-  const local = host === "localhost" || host === "127.0.0.1" || host === "::1";
-  return new pg.Client({ connectionString: url, ...(local ? {} : { ssl: { rejectUnauthorized: false } }) });
-}
+parseDbUrl("SOURCE_DATABASE_URL", sourceUrl);
+parseDbUrl("TARGET_DATABASE_URL", targetUrl);
 
 const source = clientFor(sourceUrl);
 const target = clientFor(targetUrl);
+const sourceHost = hostOf(sourceUrl);
+const targetHost = hostOf(targetUrl);
 
-function label(url) {
-  try { return new URL(url).hostname; } catch { return "?"; }
-}
-
-async function publicTables(client) {
-  const res = await client.query(
-    "select tablename from pg_tables where schemaname = 'public' and tablename <> '_prisma_migrations' order by tablename",
-  );
-  return res.rows.map((r) => r.tablename);
-}
-
-// Topological order: referenced tables (parents) before referencing tables (children).
-async function orderTables(client, tables) {
-  const fk = await client.query(`
-    select child.relname as child, parent.relname as parent
-    from pg_constraint c
-    join pg_class child on child.oid = c.conrelid
-    join pg_class parent on parent.oid = c.confrelid
-    join pg_namespace cn on cn.oid = child.relnamespace
-    join pg_namespace pn on pn.oid = parent.relnamespace
-    where c.contype = 'f' and cn.nspname = 'public' and pn.nspname = 'public'
-      and child.relname <> parent.relname
-  `);
-  const deps = new Map(tables.map((t) => [t, new Set()]));
-  for (const row of fk.rows) {
-    if (deps.has(row.child) && deps.has(row.parent)) deps.get(row.child).add(row.parent);
-  }
-  const ordered = [];
-  const remaining = new Set(tables);
-  while (remaining.size > 0) {
-    const ready = [...remaining].filter((t) => [...deps.get(t)].every((p) => !remaining.has(p))).sort();
-    if (ready.length === 0) fail("Foreign-key cycle detected; cannot order tables safely.");
-    for (const t of ready) {
-      ordered.push(t);
-      remaining.delete(t);
+// A real copy refuses to start without a recent backup of this exact source that matches its row counts.
+function ensureFreshBackup(counts) {
+  const maxAgeHours = Number(process.env.BACKUP_MAX_AGE_HOURS || 24);
+  const candidates = [];
+  for (const entry of listBackupFiles()) {
+    try {
+      const backup = readBackup(entry.file);
+      if (backup.sourceHost === sourceHost) candidates.push({ ...entry, backup });
+    } catch {
+      // Damaged files are ignored here; backup-db.mjs verifies what it writes.
     }
   }
-  return ordered;
-}
-
-function columnsOf(client, table) {
-  return client.query(
-    `select column_name, data_type from information_schema.columns
-     where table_schema = 'public' and table_name = $1 order by ordinal_position`,
-    [table],
-  );
-}
-
-async function sequenceInfo(client, table, columns) {
-  const out = [];
-  for (const col of columns) {
-    if (!/int|numeric|decimal/i.test(col.data_type) || col.data_type === "double precision" || col.data_type === "real") continue;
-    const res = await client.query("select pg_get_serial_sequence($1, $2) as seq", [`public."${table}"`, col.column_name]);
-    const seq = res.rows[0]?.seq;
-    if (seq) out.push({ column: col.column_name, seq });
+  if (candidates.length === 0) {
+    fail(`No backup of ${sourceHost} found in backend/backups. Run "npm run db:backup-region" before the copy.`);
   }
-  return out;
-}
-
-async function copyTable(table, columns) {
-  const names = columns.map((c) => c.column_name);
-  const colList = names.map((name) => `"${name}"`).join(", ");
-  const select = await source.query(`select ${colList} from "${table}"`);
-  if (select.rows.length === 0) return 0;
-  const batchSize = 200;
-  for (let i = 0; i < select.rows.length; i += batchSize) {
-    const batch = select.rows.slice(i, i + batchSize);
-    const params = [];
-    const tuples = batch.map((row) => {
-      const placeholders = names.map((name) => {
-        params.push(row[name]);
-        return `$${params.length}`;
-      });
-      return `(${placeholders.join(", ")})`;
-    });
-    // ON CONFLICT DO NOTHING makes a rerun after an interrupted copy harmless.
-    await target.query(
-      `insert into "${table}" (${colList}) values ${tuples.join(", ")} on conflict do nothing`,
-      params,
+  const latest = candidates[0];
+  const ageHours = (Date.now() - new Date(latest.backup.createdAt).getTime()) / 36e5;
+  if (!(ageHours <= maxAgeHours)) {
+    fail(
+      `Newest backup ${latest.name} is ${ageHours.toFixed(1)} hours old (limit ${maxAgeHours} h). ` +
+        'Run "npm run db:backup-region" again right before the copy.',
     );
   }
-  return select.rows.length;
+  const backupCounts = latest.backup.counts || {};
+  const diffs = [];
+  for (const [t, n] of Object.entries(counts)) {
+    if (backupCounts[t] !== n) diffs.push(`${t}: backup ${backupCounts[t] ?? "missing"}, source ${n}`);
+  }
+  for (const t of Object.keys(backupCounts)) {
+    if (!(t in counts)) diffs.push(`${t}: backup has this table, source does not`);
+  }
+  if (diffs.length > 0) {
+    fail(
+      `Source data changed since backup ${latest.name}: ${diffs.join("; ")}. ` +
+        'Stop writes to the app and run "npm run db:backup-region" again before the copy.',
+    );
+  }
+  console.log(`Backup: ${latest.name} (${ageHours.toFixed(1)} h old) matches current source row counts.`);
+}
+
+// Schema and emptiness checks on the target. `afterPush` is false before prisma db push (real run)
+// or always in dry-run mode, and true right after prisma db push.
+async function checkTargetSchema(columnsByTable, tables, afterPush) {
+  const targetTables = await publicTables(target);
+  const targetSet = new Set(targetTables);
+  const missingInTarget = tables.filter((t) => !targetSet.has(t));
+  const missingCols = [];
+  for (const t of tables) {
+    if (!targetSet.has(t)) continue;
+    const tCols = (await columnsOf(target, t)).rows;
+    if (columnSignature(tCols) !== columnSignature(columnsByTable[t])) {
+      missingCols.push(`${t} (source: ${columnSignature(columnsByTable[t])}; target: ${columnSignature(tCols)})`);
+    }
+  }
+  if (missingCols.length > 0) fail(`Target schema does not match source: ${missingCols.join("; ")}`);
+  if (afterPush && missingInTarget.length > 0) fail(`Tables missing in target after prisma db push: ${missingInTarget.join(", ")}`);
+
+  const existingTargetTables = tables.filter((t) => targetSet.has(t));
+  const targetCounts = await tableCounts(target, existingTargetTables);
+  const nonEmptyTarget = Object.entries(targetCounts)
+    .filter(([, n]) => n > 0)
+    .map(([t, n]) => `${t}=${n}`);
+  if (nonEmptyTarget.length > 0 && process.env.ALLOW_NONEMPTY_TARGET !== "1") {
+    fail(
+      `Target tables are not empty: ${nonEmptyTarget.join(", ")}. Refusing to mix data. ` +
+        "Drop/recreate the target database or set ALLOW_NONEMPTY_TARGET=1 for a fresh retry after a failed copy.",
+    );
+  }
+  return {
+    missingInTarget,
+    existingTargetTables,
+    nonEmptyTarget,
+    enums: await enumCount(target),
+  };
 }
 
 async function main() {
-  console.log(`Source: ${label(sourceUrl)}`);
-  console.log(`Target: ${label(targetUrl)}`);
+  console.log(`Mode: ${dryRun ? "DRY RUN (read-only, nothing is written)" : "COPY (writes to target)"}`);
+  console.log(`Source: ${sourceHost}`);
+  console.log(`Target: ${targetHost}`);
+  if (!dryRun && /us-east-1/.test(targetHost)) {
+    console.log("WARN: Target host contains us-east-1. Check that this is the new EU database.");
+  }
+  if (dryRun && !/eu-central|europe|\.eu\b|eu-/i.test(targetHost)) {
+    console.log("WARN: Target host does not look like an EU region. Check that it is in Frankfurt (eu-central-1).");
+  }
 
   await source.connect();
   await target.connect();
+  // The source connection is always read-only. The target is read-only in dry-run mode.
+  // prisma db push uses its own connection.
+  await makeReadOnly(source);
+  if (dryRun) await makeReadOnly(target);
 
-  const srcVersion = (await source.query("show server_version")).rows[0].server_version;
-  const tgtVersion = (await target.query("show server_version")).rows[0].server_version;
+  const srcVersion = await serverVersion(source);
+  const tgtVersion = await serverVersion(target);
   console.log(`Postgres version: source ${srcVersion.split(" ")[0]}, target ${tgtVersion.split(" ")[0]}`);
   if (srcVersion.split(".")[0] !== tgtVersion.split(".")[0]) {
     fail("Postgres major versions differ. Create the target with the same major version as the source.");
   }
+
+  await checkVercelRegion();
+
+  const tables = await publicTables(source);
+  if (tables.length === 0) fail("Source database has no tables.");
+  const countsSource = await tableCounts(source, tables);
+  const totalSource = Object.values(countsSource).reduce((a, b) => a + b, 0);
+  const srcEnums = await enumCount(source);
+  const ordered = await orderTables(source, tables);
+  const columnsByTable = {};
+  for (const t of tables) columnsByTable[t] = (await columnsOf(source, t)).rows;
+
+  if (dryRun) {
+    const info = await checkTargetSchema(columnsByTable, tables, false);
+    if (info.missingInTarget.length > 0) {
+      console.log(
+        `Target schema: fresh database, ${info.missingInTarget.length} of ${tables.length} tables not created yet. ` +
+          'A real run creates them with "prisma db push" first.',
+      );
+    } else {
+      console.log(`Target schema: matches source (${tables.length} tables and columns, ${info.enums} enums). Target is empty.`);
+    }
+    console.log(
+      `Would copy ${totalSource} rows from ${tables.length} tables (enums: source ${srcEnums}, target ${info.enums}). ` +
+        `Backup required by the real run: yes (matched against source row counts).`,
+    );
+    await source.end();
+    await target.end();
+    console.log("DRY RUN OK: nothing was written to the source or target database.");
+    return;
+  }
+
+  // Real copy: preflight before any write.
+  const preflight = await checkTargetSchema(columnsByTable, tables, false);
+  if (preflight.missingInTarget.length > 0) {
+    console.log(`Target schema: fresh database, ${preflight.missingInTarget.length} of ${tables.length} tables will be created.`);
+  } else {
+    console.log(`Target schema: matches source (${tables.length} tables and columns, ${preflight.enums} enums).`);
+  }
+  ensureFreshBackup(countsSource);
 
   // Use `prisma db push` so the target schema matches the current Prisma schema exactly.
   console.log("Applying Prisma schema to target (prisma db push)...");
@@ -148,50 +199,21 @@ async function main() {
     env: { ...process.env, DATABASE_URL: targetUrl, DIRECT_URL: targetUrl },
     stdio: "inherit",
   });
-
-  const tables = await publicTables(source);
-  const targetTables = new Set(await publicTables(target));
-  for (const t of tables) if (!targetTables.has(t)) fail(`Table ${t} is missing in target.`);
-
-  const countsSource = {};
-  for (const t of tables) {
-    countsSource[t] = (await source.query(`select count(*)::int as n from "${t}"`)).rows[0].n;
-  }
-  const nonEmptyTarget = [];
-  for (const t of tables) {
-    const n = (await target.query(`select count(*)::int as n from "${t}"`)).rows[0].n;
-    if (n > 0) nonEmptyTarget.push(`${t}=${n}`);
-  }
-  if (nonEmptyTarget.length > 0 && process.env.ALLOW_NONEMPTY_TARGET !== "1") {
-    fail(`Target tables are not empty: ${nonEmptyTarget.join(", ")}. Refusing to mix data. Drop/recreate the target database or set ALLOW_NONEMPTY_TARGET=1 for a fresh retry after a failed copy.`);
-  }
-
-  const ordered = await orderTables(source, tables);
-  const columnsByTable = {};
-  for (const t of tables) columnsByTable[t] = (await columnsOf(source, t)).rows;
+  await checkTargetSchema(columnsByTable, tables, true);
 
   // One transaction on the target so a failure leaves it clean.
   await target.query("begin");
   try {
-    if (Object.values(countsSource).some((n) => n > 0) && nonEmptyTarget.length > 0) {
-      // Retry after an interrupted copy: start clean inside the transaction.
+    if (preflight.nonEmptyTarget.length > 0) {
+      // Retry after an interrupted copy (ALLOW_NONEMPTY_TARGET=1): start clean inside the transaction.
       await target.query(`truncate table ${ordered.map((t) => `"${t}"`).reverse().join(", ")} restart identity cascade`);
     }
     for (const table of ordered) {
-      const cols = columnsByTable[table];
-      await copyTable(table, cols);
+      const rows = await source.query(`select ${columnsByTable[table].map((c) => `"${c.column_name}"`).join(", ")} from "${table}"`);
+      await insertRows(target, table, columnsByTable[table], rows.rows);
       console.log(`  copied ${table}: ${countsSource[table]} rows`);
     }
-    // Reset sequences so the next generated id continues above the copied rows.
-    for (const table of ordered) {
-      const cols = columnsByTable[table];
-      for (const seq of await sequenceInfo(target, table, cols)) {
-        await target.query(
-          `select setval($1::regclass, coalesce((select max("${seq.column}") from "${table}"), 0) + 1, false)`,
-          [seq.seq],
-        );
-      }
-    }
+    await resetSequences(target, ordered, columnsByTable);
     await target.query("commit");
   } catch (err) {
     await target.query("rollback").catch(() => {});
@@ -199,19 +221,13 @@ async function main() {
   }
 
   // Verify row counts in the committed target.
-  let ok = true;
-  const mismatches = [];
-  for (const t of tables) {
-    const n = (await target.query(`select count(*)::int as n from "${t}"`)).rows[0].n;
-    if (n !== countsSource[t]) {
-      ok = false;
-      mismatches.push(`${t}: source ${countsSource[t]}, target ${n}`);
-    }
-  }
-  const srcEnums = (await source.query("select count(*)::int n from pg_type t join pg_namespace ns on ns.oid = t.typnamespace where ns.nspname = 'public' and t.typtype = 'e'")).rows[0].n;
-  const tgtEnums = (await target.query("select count(*)::int n from pg_type t join pg_namespace ns on ns.oid = t.typnamespace where ns.nspname = 'public' and t.typtype = 'e'")).rows[0].n;
-  console.log(`Tables: ${tables.length}, enums: source ${srcEnums}, target ${tgtEnums}, total rows: ${Object.values(countsSource).reduce((a, b) => a + b, 0)}`);
-  if (!ok) fail("Row count mismatch: " + mismatches.join("; "));
+  const targetCounts = await tableCounts(target, tables);
+  const mismatches = tables
+    .filter((t) => targetCounts[t] !== countsSource[t])
+    .map((t) => `${t}: source ${countsSource[t]}, target ${targetCounts[t]}`);
+  const tgtEnums = await enumCount(target);
+  console.log(`Tables: ${tables.length}, enums: source ${srcEnums}, target ${tgtEnums}, total rows: ${totalSource}`);
+  if (mismatches.length > 0) fail("Row count mismatch: " + mismatches.join("; "));
   if (srcEnums !== tgtEnums) fail("Enum count differs between source and target.");
 
   await source.end();

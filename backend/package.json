@@ -24,7 +24,10 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:purge": "tsx scripts/purge.ts",
-    "db:migrate-region": "node scripts/migrate-db.mjs"
+    "db:migrate-region": "node scripts/migrate-db.mjs",
+    "db:migrate-region:dry": "node scripts/migrate-db.mjs --dry-run",
+    "db:backup-region": "node scripts/backup-db.mjs",
+    "db:restore-region": "node scripts/restore-db.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -45,6 +48,7 @@
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.0.0",
     "embedded-postgres": "^19.0.0-beta.20",
+    "pg": "^8.23.1",
     "prisma": "^6.5.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"

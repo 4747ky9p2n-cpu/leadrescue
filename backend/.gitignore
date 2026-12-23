@@ -5,6 +5,7 @@ dist/
 .pgdata/
 *.log
 .vercel
+backups/
 .env*
 
 !.env.example
