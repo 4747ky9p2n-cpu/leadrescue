@@ -95,6 +95,8 @@ router.post("/checkout", requireRole("owner"), async (req, res) => {
 
   const session = await stripeRequest<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
     mode: "subscription",
+    // Stripe accounts with Managed Payments enabled require a product tax code; disable it per session until tax codes are set.
+    "managed_payments[enabled]": "false",
     customer: customerId,
     "line_items[0][price]": priceId,
     "line_items[0][quantity]": "1",
