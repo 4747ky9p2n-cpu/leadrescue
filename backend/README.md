@@ -181,5 +181,6 @@ The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) fro
 - `npm run test:trial` – starts its own backend on port 4196 with local mock Google/Gmail, Stripe and OpenAI APIs and checks one trial per business, `402 TRIAL_EXPIRED` write locks, encrypted Google refresh token, mail sync, request assignment and status changes (needs local Postgres; no real external call is made)
 - `npm run invite:create -- --email … --org …` – organization invite link; `npm run phone:connect -- --email … --number …` – connect a Twilio number
 - `npm run db:purge -- --days 30` – permanently removes organizations soft-deleted more than N days ago and old auth rows
+- `npm run db:migrate-region` – copies the whole database to another empty PostgreSQL/Neon database (`SOURCE_DATABASE_URL` and `TARGET_DATABASE_URL`, both unpooled); used for the move to the EU region, see [../docs/NEON-UMZUG.md](../docs/NEON-UMZUG.md)
 - CI: `.github/workflows/ci.yml` runs both typechecks, both builds and all four API tests against PostgreSQL on every push
 - Privacy and retention: see [../docs/DSGVO.md](../docs/DSGVO.md). Request logs contain method, path, status and duration only.

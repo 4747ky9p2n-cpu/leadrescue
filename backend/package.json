@@ -23,7 +23,8 @@
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
-    "db:purge": "tsx scripts/purge.ts"
+    "db:purge": "tsx scripts/purge.ts",
+    "db:migrate-region": "node scripts/migrate-db.mjs"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

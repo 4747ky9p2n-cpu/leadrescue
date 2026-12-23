@@ -31,7 +31,8 @@ aktivieren und archivieren:
 - Twilio (Telefonie/SMS, nur wenn eine Nummer verbunden wird)
 
 Mit jedem Kundenbetrieb: AVV nach Art. 28 DSGVO abschließen. Vorlage zum Ausfüllen: [AVV.md](AVV.md) (Platzhalter
-eintragen, anwaltlich prüfen lassen; Datenbankregion `us-east-1` beachten bzw. auf EU-Region umziehen).
+eintragen, anwaltlich prüfen lassen; Datenbankregion `us-east-1` beachten bzw. auf EU-Region umziehen, Anleitung:
+[NEON-UMZUG.md](NEON-UMZUG.md)).
 
 ## 3. Weitere Pflichten
 
