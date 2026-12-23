@@ -20,6 +20,9 @@ export interface Organization {
   email?: string;
   plan: string;
   subscriptionStatus?: string;
+  trialEndsAt?: string | null;
+  trialActive?: boolean;
+  billingRequired?: boolean;
   mode: OrgMode;
   readOnly?: boolean;
   locale: string;
@@ -341,6 +344,9 @@ export interface BillingPlan {
 export interface BillingInfo {
   plan: string;
   subscriptionStatus: string;
+  trialEndsAt: string | null;
+  trialActive: boolean;
+  trialExpired: boolean;
   mode: OrgMode;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;

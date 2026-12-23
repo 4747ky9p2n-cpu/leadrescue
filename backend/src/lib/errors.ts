@@ -32,6 +32,9 @@ export const unprocessable = (code: string, message: string, details?: unknown) 
 export const tooManyRequests = (message = "Too many requests. Please try again later.") =>
   new ApiError(429, "TOO_MANY_ATTEMPTS", message);
 
+export const trialExpired = () =>
+  new ApiError(402, "TRIAL_EXPIRED", "Your free trial has ended. Choose a plan to continue.");
+
 export const demoReadOnly = () =>
   new ApiError(403, "DEMO_READ_ONLY", "This demo workspace is read-only. Changes are disabled.");
 

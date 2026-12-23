@@ -10,6 +10,7 @@ import { createInviteToken, findValidInvite, inviteHash, inviteUrl } from "../li
 import { parseBody } from "../lib/validation.js";
 import { createRefreshToken, hashToken, signAccessToken } from "../lib/security.js";
 import { env } from "../config/env.js";
+import { trialEndFrom, trialState } from "../lib/trial.js";
 import { logActivity } from "../lib/activity.js";
 import { clearThrottle, clientIp, FIFTEEN_MINUTES, ONE_HOUR, recordThrottle, throttleRetryAfter, type ThrottleRule } from "../lib/throttle.js";
 
@@ -103,20 +104,32 @@ function publicOrganization(organization: {
   mode: "demo" | "live";
   locale: string;
   timezone: string;
+  subscriptionStatus: "none" | "trialing" | "active" | "past_due" | "canceled";
+  trialEndsAt: Date | null;
 }) {
+  const trial = trialState(organization);
   return {
     id: organization.id,
     name: organization.name,
     plan: organization.plan,
     mode: organization.mode,
     readOnly: env.demoReadOnly && organization.mode === "demo",
+    subscriptionStatus: organization.subscriptionStatus,
+    trialEndsAt: organization.trialEndsAt,
+    trialActive: trial === "active",
+    billingRequired: trial === "expired",
     locale: organization.locale,
     timezone: organization.timezone,
   };
 }
 
 /** Creates the default templates, automation and subscription for a fresh organization. */
-async function scaffoldOrganization(tx: Prisma.TransactionClient, organizationId: string, locale: string) {
+async function scaffoldOrganization(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  locale: string,
+  subscriptionStatus: "none" | "trialing" = "none",
+) {
   await tx.messageTemplate.createMany({
     data: DEFAULT_TEMPLATES.map((template) => ({ ...template, organizationId })),
   });
@@ -135,7 +148,7 @@ async function scaffoldOrganization(tx: Prisma.TransactionClient, organizationId
       workingHours: DEFAULT_WORKING_HOURS,
     },
   });
-  await tx.subscription.create({ data: { organizationId, plan: "starter", status: "none" } });
+  await tx.subscription.create({ data: { organizationId, plan: "starter", status: subscriptionStatus } });
 }
 
 const loginSchema = z.object({
@@ -216,14 +229,15 @@ router.post("/register", async (req, res) => {
       });
       if (claimed.count === 0) throw conflict("INVITE_USED", "This invitation was already used.");
     }
-    // Invited customers get a real workspace (live). Open local registration keeps demo mode.
+    // Invited customers get a real workspace (live) with a short free trial. Open local registration keeps demo mode.
     const organization = await tx.organization.create({
       data: {
         name: organizationName,
         email: body.email,
         mode: invite ? "live" : "demo",
         plan: "starter",
-        subscriptionStatus: "none",
+        subscriptionStatus: invite ? "trialing" : "none",
+        trialEndsAt: invite ? trialEndFrom() : null,
         locale: body.locale,
         timezone: body.timezone,
       },
@@ -238,7 +252,7 @@ router.post("/register", async (req, res) => {
         emailVerified: Boolean(invite),
       },
     });
-    await scaffoldOrganization(tx, organization.id, body.locale);
+    await scaffoldOrganization(tx, organization.id, body.locale, invite ? "trialing" : "none");
     await logActivity(tx, {
       organizationId: organization.id,
       userId: user.id,
@@ -405,7 +419,8 @@ router.post("/invites/:token/accept", async (req, res) => {
         email: invite.email,
         mode: "live",
         plan: "starter",
-        subscriptionStatus: "none",
+        subscriptionStatus: "trialing",
+        trialEndsAt: trialEndFrom(),
         locale: body.locale,
         timezone: body.timezone,
       },
@@ -420,7 +435,7 @@ router.post("/invites/:token/accept", async (req, res) => {
         emailVerified: true,
       },
     });
-    await scaffoldOrganization(tx, organization.id, body.locale);
+    await scaffoldOrganization(tx, organization.id, body.locale, "trialing");
     await logActivity(tx, {
       organizationId: organization.id,
       userId: user.id,
@@ -448,7 +463,7 @@ router.post("/login", async (req, res) => {
 
   const user = await prisma.user.findUnique({
     where: { email: body.email },
-    include: { organization: { select: { id: true, name: true, plan: true, mode: true, locale: true, timezone: true, deletedAt: true } } },
+    include: { organization: { select: { id: true, name: true, plan: true, mode: true, locale: true, timezone: true, deletedAt: true, subscriptionStatus: true, trialEndsAt: true } } },
   });
 
   const passwordOk = user ? await bcrypt.compare(body.password, user.passwordHash) : false;
@@ -538,6 +553,9 @@ router.get("/me", authenticate, async (req, res) => {
         email: organization.email,
         plan: organization.plan,
         subscriptionStatus: organization.subscriptionStatus,
+        trialEndsAt: organization.trialEndsAt,
+        trialActive: trialState(organization) === "active",
+        billingRequired: trialState(organization) === "expired",
         mode: organization.mode,
         readOnly: env.demoReadOnly && organization.mode === "demo",
         locale: organization.locale,

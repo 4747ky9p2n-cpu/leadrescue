@@ -8,6 +8,7 @@ import { parseBody } from "../lib/validation.js";
 import { logActivity } from "../lib/activity.js";
 import { PLAN_CATALOG, isPlan, priceIdForPlan, stripeRequest } from "../lib/stripe.js";
 import { monthPeriod } from "../lib/automation.js";
+import { trialState } from "../lib/trial.js";
 
 const router = Router();
 router.use(authenticate);
@@ -17,7 +18,7 @@ router.get("/", async (req, res) => {
   const [org, subscription, members, phoneNumbers, automations, usage] = await Promise.all([
     prisma.organization.findUniqueOrThrow({
       where: { id: auth.organizationId },
-      select: { plan: true, subscriptionStatus: true, mode: true },
+      select: { plan: true, subscriptionStatus: true, trialEndsAt: true, mode: true },
     }),
     prisma.subscription.findUnique({ where: { organizationId: auth.organizationId } }),
     prisma.user.count({ where: { organizationId: auth.organizationId, isActive: true } }),
@@ -28,10 +29,14 @@ router.get("/", async (req, res) => {
     }),
   ]);
 
+  const trial = trialState(org);
   res.json({
     data: {
       plan: org.plan,
       subscriptionStatus: org.subscriptionStatus,
+      trialEndsAt: org.trialEndsAt,
+      trialActive: trial === "active",
+      trialExpired: trial === "expired",
       mode: org.mode,
       currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
       cancelAtPeriodEnd: subscription?.cancelAtPeriodEnd ?? false,

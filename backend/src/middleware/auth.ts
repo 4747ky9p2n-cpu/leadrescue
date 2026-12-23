@@ -2,7 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 import type { OrgMode, Role } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { verifyAccessToken } from "../lib/security.js";
-import { demoReadOnly, forbidden, unauthorized } from "../lib/errors.js";
+import { demoReadOnly, forbidden, trialExpired, unauthorized } from "../lib/errors.js";
+import { isBillingLocked } from "../lib/trial.js";
 import { env } from "../config/env.js";
 
 /**
@@ -26,7 +27,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
   const [user, session] = await Promise.all([
     prisma.user.findFirst({
       where: { id: payload.sub, organizationId: payload.org, isActive: true },
-      include: { organization: { select: { deletedAt: true, mode: true } } },
+      include: { organization: { select: { deletedAt: true, mode: true, subscriptionStatus: true, trialEndsAt: true } } },
     }),
     prisma.session.findFirst({ where: { id: payload.sid, revokedAt: null, expiresAt: { gt: new Date() } } }),
   ]);
@@ -41,6 +42,14 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     // Billing routes answer 402 themselves in demo mode (no payment, honest message).
     const billingSelfCheck = req.baseUrl === "/api/v1/billing" && (req.path === "/checkout" || req.path === "/portal");
     if (!authSelfService && !billingSelfCheck) throw demoReadOnly();
+  }
+
+  // Live trial: after the free trial ends without a paid plan, only reading, sign-out and billing stay available.
+  if (isBillingLocked(user.organization) && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    const authSelfService = req.baseUrl === "/api/v1/auth" && req.path !== "/password/change";
+    const billingSelfCheck = req.baseUrl === "/api/v1/billing" && (req.path === "/checkout" || req.path === "/portal");
+    const deleteAccount = req.baseUrl === "/api/v1/settings" && req.path === "/organization" && req.method === "DELETE";
+    if (!authSelfService && !billingSelfCheck && !deleteAccount) throw trialExpired();
   }
 
   req.user = {

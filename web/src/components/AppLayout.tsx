@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   Bell,
@@ -352,6 +352,17 @@ export function AppLayout() {
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               {t("layout.readOnlyDemo")}
             </p>
+          ) : null}
+          {organization?.billingRequired ? (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-xs leading-relaxed text-warning" role="alert">
+              <span className="flex items-start gap-2">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t("layout.trialExpired")}
+              </span>
+              <Link to="/billing" className="btn-primary px-3 py-1.5 text-xs">
+                {t("layout.choosePlan")}
+              </Link>
+            </div>
           ) : null}
           <Suspense fallback={<LoadingBlock />}>
             <Outlet />

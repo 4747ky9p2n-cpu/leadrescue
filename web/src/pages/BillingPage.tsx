@@ -84,6 +84,17 @@ export function BillingPage() {
   const fmt = (value: number) => formatNumber(value, locale);
   const isLive = info.mode === "live";
   const canCheckout = isOwner && isLive && info.providerConfigured;
+  // A plan counts as current only with a paid subscription; during the trial (or after it) all plans can be chosen.
+  const hasPaidPlan = info.subscriptionStatus === "active" || info.subscriptionStatus === "past_due";
+  const trialTime = info.trialEndsAt
+    ? new Intl.DateTimeFormat(locale === "de" ? "de-DE" : "en-US", {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: organization?.timezone || "Europe/Berlin",
+      }).format(new Date(info.trialEndsAt))
+    : "";
+  const statusExpired = info.trialExpired;
+  const statusKey = statusExpired ? "billing.status.expired" : `billing.status.${info.subscriptionStatus}`;
   const checkoutNotice = checkoutResult === "success" ? t("billing.notice.success") : checkoutResult === "cancel" ? t("billing.notice.cancel") : null;
 
   const usageRows: { key: string; label: string; used: number; limit: number | null }[] = [
@@ -101,6 +112,20 @@ export function BillingPage() {
         <p className="mb-5 flex items-start gap-2 rounded-xl border border-line bg-brand-50 px-4 py-3 text-sm leading-relaxed text-brand-700" role="status">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           {checkoutNotice}
+        </p>
+      ) : null}
+
+      {isLive && info.trialActive ? (
+        <p className="mb-5 flex items-start gap-2 rounded-xl border border-line bg-brand-50 px-4 py-3 text-sm leading-relaxed text-brand-700" role="status">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t("billing.trial.active", { time: trialTime })}
+        </p>
+      ) : null}
+
+      {isLive && info.trialExpired ? (
+        <p className="mb-5 flex items-start gap-2 rounded-xl bg-danger/10 px-4 py-3 text-sm leading-relaxed text-danger" role="alert">
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t("billing.trial.expired")}
         </p>
       ) : null}
 
@@ -136,13 +161,13 @@ export function BillingPage() {
           <dl className="mt-4 space-y-3 text-sm">
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted">{t("billing.currentPlanLabel")}</dt>
-              <dd className="font-medium text-ink">{t(`layout.plan.${info.plan}`)}</dd>
+              <dd className="font-medium text-ink">{hasPaidPlan ? t(`layout.plan.${info.plan}`) : t("billing.planNone")}</dd>
             </div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted">{t("billing.statusLabel")}</dt>
               <dd>
-                <span className={`chip ${info.subscriptionStatus === "active" ? "bg-success/10 text-success" : info.subscriptionStatus === "past_due" ? "bg-danger/10 text-danger" : info.subscriptionStatus === "trialing" ? "bg-brand-50 text-brand-600" : "bg-bg text-muted"}`}>
-                  {t(`billing.status.${info.subscriptionStatus}`)}
+                <span className={`chip ${statusExpired || info.subscriptionStatus === "past_due" ? "bg-danger/10 text-danger" : info.subscriptionStatus === "active" ? "bg-success/10 text-success" : info.subscriptionStatus === "trialing" ? "bg-brand-50 text-brand-600" : "bg-bg text-muted"}`}>
+                  {t(statusKey)}
                 </span>
               </dd>
             </div>
@@ -197,7 +222,7 @@ export function BillingPage() {
 
         <div className="mt-4 grid gap-4 lg:grid-cols-3">
           {info.plans.map((plan) => {
-            const isCurrent = plan.id === info.plan;
+            const isCurrent = hasPaidPlan && plan.id === info.plan;
             const limits: { key: keyof PlanLimits; label: string }[] = [
               { key: "members", label: t("billing.planLimit.members", { count: plan.limits.members }) },
               { key: "phoneNumbers", label: t("billing.planLimit.phoneNumbers", { count: plan.limits.phoneNumbers }) },

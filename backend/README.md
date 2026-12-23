@@ -132,7 +132,10 @@ Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO
 - Stripe: set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PROFESSIONAL`,
   `STRIPE_PRICE_BUSINESS`. Point Stripe webhooks to `POST {WEBHOOK_BASE_URL}/webhooks/stripe`
   (events `checkout.session.completed`, `customer.subscription.created/updated/deleted`, `invoice.payment_failed`).
-  Without keys the billing page reports that billing is not configured; no payment is ever simulated. Plan limits
+  Invited live organizations start with a 2-hour free trial (`Organization.trialEndsAt`, status `trialing`). After the
+  trial ends without an active plan, write requests return `402 TRIAL_EXPIRED`; reading and the billing/checkout routes
+  stay available. Existing live organizations created before the trial field was added get `createdAt + 2 hours` as a
+  one-time backfill. Without keys the billing page reports that billing is not configured; no payment is ever simulated. Plan limits
   (members, phone numbers, automations) come from `PLAN_CATALOG` in `src/lib/stripe.ts`; team invites enforce the member limit.
 - OpenAI (optional): set `OPENAI_API_KEY` and optionally `OPENAI_MODEL` (default `gpt-4o-mini`). Suggestions are shown as
   "KI-Vorschlag – nicht geprüft" and are never sent automatically. Without a key the manual workflow stays unchanged.
