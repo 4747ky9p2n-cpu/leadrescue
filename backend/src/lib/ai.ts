@@ -21,6 +21,52 @@ export function redactPersonalData(text: string, names: string[] = []): string {
   return redacted;
 }
 
+const REQUEST_CATEGORIES = ["offer", "appointment", "complaint", "invoice", "other"] as const;
+
+/** Summarizes a customer e-mail for the team. Returns null when AI is not configured or fails. */
+export async function analyzeCustomerRequest(input: { subject?: string | null; body: string }): Promise<{
+  summary: string;
+  category: string;
+  priority: number;
+} | null> {
+  if (!env.openaiApiKey) return null;
+  // E-mail addresses, phone numbers and names never reach the model.
+  const content = redactPersonalData(`Betreff: ${input.subject ?? ""}\n\n${input.body}`).slice(0, 4000);
+  const system =
+    "Du fasst Kundenanfragen für einen Handwerksbetrieb zusammen. Antworte nur mit JSON in der Form {\"summary\": string, \"category\": string, \"priority\": 1|2|3}. summary: höchstens 240 Zeichen auf Deutsch: was der Kunde will und welche Angaben fehlen. category: einer von offer, appointment, complaint, invoice, other. priority: 3 = dringend, 2 = normal, 1 = niedrig. Erfinde keine Preise, Termine oder Zusagen.";
+  try {
+    const res = await fetch(`${env.openaiApiBase}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.openaiApiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: env.openaiModel,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content },
+        ],
+        max_tokens: 250,
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json().catch(() => null)) as { choices?: { message?: { content?: string } }[] } | null;
+    const raw = json?.choices?.[0]?.message?.content;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { summary?: unknown; category?: unknown; priority?: unknown };
+    const summary = typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 400) : "";
+    if (!summary) return null;
+    const category = REQUEST_CATEGORIES.includes(parsed.category as (typeof REQUEST_CATEGORIES)[number])
+      ? (parsed.category as string)
+      : "other";
+    const priorityNum = Number(parsed.priority);
+    const priority = [1, 2, 3].includes(priorityNum) ? priorityNum : 2;
+    return { summary, category, priority };
+  } catch {
+    return null;
+  }
+}
+
 export async function suggestReply(leadId: string, organizationId: string) {
   if (!env.openaiApiKey) {
     throw conflict("AI_NOT_CONFIGURED", "AI suggestions are not configured on this server.");

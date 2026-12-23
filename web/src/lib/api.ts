@@ -21,6 +21,20 @@ export class ApiError extends Error {
   }
 }
 
+/** Some server errors have a fixed UI message in the user's selected language. */
+function localizeError(code: string, message: string): string {
+  if (code !== "TRIAL_EXPIRED") return message;
+  let locale: string | null = null;
+  try {
+    locale = localStorage.getItem("missedlead.locale");
+  } catch {
+    locale = null;
+  }
+  return locale === "en"
+    ? "Your free trial has ended. Choose a plan to continue."
+    : "Deine kostenlose Testphase ist abgelaufen. Wähle einen Tarif, um weiterzuarbeiten.";
+}
+
 export function loadTokens(): StoredTokens | null {
   try {
     const raw = localStorage.getItem(TOKEN_KEY);
@@ -133,7 +147,8 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 
   if (!res.ok) {
     const err = (json as { error?: { code?: string; message?: string; details?: Record<string, string[]> } } | null)?.error;
-    throw new ApiError(res.status, err?.code ?? "REQUEST_FAILED", err?.message ?? `Request failed (${res.status}).`, err?.details);
+    const code = err?.code ?? "REQUEST_FAILED";
+    throw new ApiError(res.status, code, localizeError(code, err?.message ?? `Request failed (${res.status}).`), err?.details);
   }
 
   return json as ApiEnvelope<T>;

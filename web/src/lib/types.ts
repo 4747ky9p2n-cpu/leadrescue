@@ -40,6 +40,7 @@ export interface PageMeta {
   statusCounts?: Record<string, number>;
   hasMore?: boolean;
   emailConfigured?: boolean;
+  aiConfigured?: boolean;
 }
 
 export interface ApiEnvelope<T> {
@@ -355,6 +356,34 @@ export interface BillingInfo {
   limits: PlanLimits;
   usage: { members: number; phoneNumbers: number; automations: number; smsSent: number; period: string };
   plans: BillingPlan[];
+}
+
+export interface GoogleIntegrationStatus {
+  configured: boolean;
+  connected: boolean;
+  accountEmail: string | null;
+  lastSyncedAt: string | null;
+  connectedAt: string | null;
+}
+
+export type CustomerRequestStatus = "new" | "in_progress" | "done";
+
+export interface CustomerRequest {
+  id: string;
+  source: string;
+  fromName: string | null;
+  fromAddress: string;
+  subject: string | null;
+  body: string;
+  receivedAt: string;
+  summary: string | null;
+  category: string | null;
+  priority: number | null;
+  aiGeneratedAt: string | null;
+  status: CustomerRequestStatus;
+  assignedUserId: string | null;
+  createdAt: string;
+  assignedUser: { id: string; name: string } | null;
 }
 
 export interface AiSuggestion {

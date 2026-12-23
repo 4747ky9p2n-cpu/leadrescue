@@ -9,6 +9,7 @@ import {
   Info,
   LayoutDashboard,
   LogOut,
+  Mail,
   Megaphone,
   Menu,
   MessageSquare,
@@ -39,6 +40,7 @@ const NAV_GROUPS: { titleKey: string; items: NavItem[] }[] = [
       { to: "/calls", labelKey: "nav.calls", icon: Phone },
       { to: "/leads", labelKey: "nav.leads", icon: Users },
       { to: "/messages", labelKey: "nav.messages", icon: MessageSquare },
+      { to: "/requests", labelKey: "nav.requests", icon: Mail },
     ],
   },
   {

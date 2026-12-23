@@ -126,6 +126,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     applyMe(res.data);
   }, [applyMe]);
 
+  // Refresh the profile automatically when the free trial ends so the banner appears without a reload.
+  useEffect(() => {
+    if (status !== "authenticated" || !organization?.trialEndsAt || organization.billingRequired) return;
+    if (organization.subscriptionStatus === "active" || organization.subscriptionStatus === "past_due") return;
+    const remaining = new Date(organization.trialEndsAt).getTime() - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => {
+      void refreshMe().catch(() => {});
+    }, remaining + 1500);
+    return () => window.clearTimeout(timer);
+  }, [status, organization?.trialEndsAt, organization?.billingRequired, organization?.subscriptionStatus, refreshMe]);
+
   const value = useMemo<AuthContextValue>(
     () => ({ status, user, organization, unreadNotifications, features, login, logout, refreshUnread, refreshMe }),
     [status, user, organization, unreadNotifications, features, login, logout, refreshUnread, refreshMe],

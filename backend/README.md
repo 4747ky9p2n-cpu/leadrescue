@@ -135,10 +135,20 @@ Webhook signatures: every webhook validates `X-Twilio-Signature` against `TWILIO
   Invited live organizations start with a 2-hour free trial (`Organization.trialEndsAt`, status `trialing`). After the
   trial ends without an active plan, write requests return `402 TRIAL_EXPIRED`; reading and the billing/checkout routes
   stay available. Existing live organizations created before the trial field was added get `createdAt + 2 hours` as a
-  one-time backfill. Without keys the billing page reports that billing is not configured; no payment is ever simulated. Plan limits
+  one-time backfill. One free trial per business: `TrialClaim` stores a key per business e-mail domain (free mail
+  providers use the full address); a new organization of a known business starts with an expired trial and must book a
+  plan right away. Without keys the billing page reports that billing is not configured; no payment is ever simulated. Plan limits
   (members, phone numbers, automations) come from `PLAN_CATALOG` in `src/lib/stripe.ts`; team invites enforce the member limit.
 - OpenAI (optional): set `OPENAI_API_KEY` and optionally `OPENAI_MODEL` (default `gpt-4o-mini`). Suggestions are shown as
   "KI-Vorschlag – nicht geprüft" and are never sent automatically. Without a key the manual workflow stays unchanged.
+- Google (optional, customer requests from Gmail): create an OAuth client (Web application) in Google Cloud, enable the
+  Gmail API and set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI`
+  (`{WEBHOOK_BASE_URL}/api/v1/integrations/google/callback`; required as an authorized redirect URI in Google Cloud).
+  Owners/admins connect the account in the app (Anfragen → Google-Konto verbinden). The read-only Gmail scope is used
+  to load inbox mails of the last 7 days, store them as `CustomerRequest` rows (with `OPENAI_API_KEY`: AI summary, category
+  and priority from redacted text) and assign them to team members. The scheduler endpoint syncs connected inboxes
+  every few minutes; `/requests` lists, assigns and updates them (`PATCH /requests/:id`). Without Google credentials the
+  connect button reports that Google is not configured. Inbound SMS requests need a connected Twilio number first.
 - `/auth/me` returns `features: { ai, billing, email, telephony }` so the web UI only offers controls that work on this server.
 
 ## Deployment (Vercel + Neon)

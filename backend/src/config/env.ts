@@ -10,6 +10,7 @@ function required(name: string, fallback?: string): string {
 
 const nodeEnv = process.env.NODE_ENV ?? "development";
 const isProduction = nodeEnv === "production";
+const webhookBase = (process.env.WEBHOOK_BASE_URL ?? "").replace(/\/+$/, "");
 
 export const env = {
   nodeEnv,
@@ -57,6 +58,11 @@ export const env = {
   openaiModel: process.env.OPENAI_MODEL ?? "gpt-4o-mini",
   openaiApiBase: (process.env.OPENAI_API_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
   aiConfigured: Boolean(process.env.OPENAI_API_KEY),
+  // Google account connection (Gmail read-only) for customer request summaries.
+  googleClientId: process.env.GOOGLE_CLIENT_ID ?? "",
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+  googleRedirectUri: process.env.GOOGLE_REDIRECT_URI ?? `${webhookBase}/api/v1/integrations/google/callback`,
+  googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
 };
 
 if (env.isProduction && env.jwtSecret.startsWith("local-dev")) {

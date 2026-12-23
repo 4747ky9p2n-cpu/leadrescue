@@ -10,7 +10,7 @@ import { createInviteToken, findValidInvite, inviteHash, inviteUrl } from "../li
 import { parseBody } from "../lib/validation.js";
 import { createRefreshToken, hashToken, signAccessToken } from "../lib/security.js";
 import { env } from "../config/env.js";
-import { trialEndFrom, trialState } from "../lib/trial.js";
+import { trialEndFrom, trialKeyForEmail, trialState } from "../lib/trial.js";
 import { logActivity } from "../lib/activity.js";
 import { clearThrottle, clientIp, FIFTEEN_MINUTES, ONE_HOUR, recordThrottle, throttleRetryAfter, type ThrottleRule } from "../lib/throttle.js";
 
@@ -229,7 +229,15 @@ router.post("/register", async (req, res) => {
       });
       if (claimed.count === 0) throw conflict("INVITE_USED", "This invitation was already used.");
     }
-    // Invited customers get a real workspace (live) with a short free trial. Open local registration keeps demo mode.
+    // Invited customers get a real workspace (live) with one short free trial per business. Open local registration keeps demo mode.
+    let trialEndsAt: Date | null = null;
+    let claimKey: string | null = null;
+    if (invite) {
+      claimKey = trialKeyForEmail(body.email);
+      const priorClaim = await tx.trialClaim.findUnique({ where: { key: claimKey } });
+      // One free trial per business: known businesses start with an expired trial and must book a plan right away.
+      trialEndsAt = priorClaim ? new Date(Date.now() - 1000) : trialEndFrom();
+    }
     const organization = await tx.organization.create({
       data: {
         name: organizationName,
@@ -237,11 +245,18 @@ router.post("/register", async (req, res) => {
         mode: invite ? "live" : "demo",
         plan: "starter",
         subscriptionStatus: invite ? "trialing" : "none",
-        trialEndsAt: invite ? trialEndFrom() : null,
+        trialEndsAt,
         locale: body.locale,
         timezone: body.timezone,
       },
     });
+    if (invite && claimKey) {
+      await tx.trialClaim.upsert({
+        where: { key: claimKey },
+        create: { key: claimKey, email: body.email, organizationId: organization.id },
+        update: { organizationId: organization.id },
+      });
+    }
     const user = await tx.user.create({
       data: {
         organizationId: organization.id,
@@ -413,6 +428,10 @@ router.post("/invites/:token/accept", async (req, res) => {
       return { organization, user };
     }
 
+    const claimKey = trialKeyForEmail(invite.email);
+    const priorClaim = await tx.trialClaim.findUnique({ where: { key: claimKey } });
+    // One free trial per business: known businesses start with an expired trial and must book a plan right away.
+    const trialEndsAt = priorClaim ? new Date(Date.now() - 1000) : trialEndFrom();
     const organization = await tx.organization.create({
       data: {
         name: body.organizationName ?? invite.organizationName ?? "Mein Betrieb",
@@ -420,10 +439,15 @@ router.post("/invites/:token/accept", async (req, res) => {
         mode: "live",
         plan: "starter",
         subscriptionStatus: "trialing",
-        trialEndsAt: trialEndFrom(),
+        trialEndsAt,
         locale: body.locale,
         timezone: body.timezone,
       },
+    });
+    await tx.trialClaim.upsert({
+      where: { key: claimKey },
+      create: { key: claimKey, email: invite.email, organizationId: organization.id },
+      update: { organizationId: organization.id },
     });
     const user = await tx.user.create({
       data: {

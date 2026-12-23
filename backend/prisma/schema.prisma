@@ -142,6 +142,8 @@ model Organization {
   activityLogs   ActivityLog[]
   usageCounters  UsageCounter[]
   invites        Invite[]
+  integrations   Integration[]
+  requests       CustomerRequest[]
 
   @@index([mode])
 }
@@ -166,6 +168,7 @@ model User {
   notifications  Notification[]
   activityLogs   ActivityLog[]
   passwordResets PasswordResetToken[]
+  assignedRequests CustomerRequest[] @relation("RequestAssignee")
 
   @@unique([organizationId, email])
   @@index([organizationId, role])
@@ -496,6 +499,62 @@ model AuthThrottle {
   updatedAt DateTime @updatedAt
 
   @@index([resetAt])
+}
+
+/// One free trial per business: business e-mail domains are shared, free mail providers use the full address.
+model TrialClaim {
+  id             String   @id @default(uuid())
+  key            String   @unique
+  email          String
+  organizationId String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+}
+
+/// Connected external accounts (currently: Google for Gmail customer requests).
+model Integration {
+  id             String    @id @default(uuid())
+  organizationId String
+  provider       String
+  accountEmail   String?
+  refreshToken   String
+  connectedById  String?
+  lastSyncedAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+}
+
+/// Customer requests from connected inboxes (for example Gmail), summarized for the team.
+model CustomerRequest {
+  id             String    @id @default(uuid())
+  organizationId String
+  source         String    @default("email")
+  externalId     String?
+  fromName       String?
+  fromAddress    String
+  subject        String?
+  body           String
+  receivedAt     DateTime
+  summary        String?
+  category       String?
+  priority       Int?
+  aiGeneratedAt  DateTime?
+  status         String    @default("new")
+  assignedUserId String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignedUser User?        @relation("RequestAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, source, externalId])
+  @@index([organizationId, status, receivedAt])
+  @@index([organizationId, assignedUserId])
 }
 
 model UsageCounter {

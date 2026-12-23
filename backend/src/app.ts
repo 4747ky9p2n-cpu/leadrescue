@@ -14,6 +14,8 @@ import internalRoutes from "./routes/internal.routes.js";
 import twilioWebhookRoutes from "./routes/webhooks.routes.js";
 import analyticsRoutes from "./routes/analytics.routes.js";
 import billingRoutes from "./routes/billing.routes.js";
+import integrationsRoutes from "./routes/integrations.routes.js";
+import requestsRoutes from "./routes/requests.routes.js";
 import { stripeWebhookHandler } from "./routes/stripe-webhook.js";
 import { securityHeaders } from "./middleware/headers.js";
 import { requestLog } from "./middleware/request-log.js";
@@ -53,6 +55,8 @@ export function createApp() {
   app.use("/api/v1/automations", automationsRoutes);
   app.use("/api/v1/analytics", analyticsRoutes);
   app.use("/api/v1/billing", billingRoutes);
+  app.use("/api/v1/integrations", integrationsRoutes);
+  app.use("/api/v1/requests", requestsRoutes);
   app.use("/api/v1/internal", internalRoutes);
   // Public provider webhooks: authenticated by Twilio signature, not by JWT.
   app.use("/webhooks/twilio", twilioWebhookRoutes);

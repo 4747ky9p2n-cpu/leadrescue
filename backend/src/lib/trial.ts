@@ -25,3 +25,16 @@ export function trialState(org: BillingOrg, now = new Date()): "none" | "active"
 export function isBillingLocked(org: BillingOrg, now = new Date()): boolean {
   return trialState(org, now) === "expired";
 }
+
+/** Free mail providers cannot identify a business, so only the full address counts there; otherwise the domain counts. */
+const FREE_EMAIL_DOMAINS = new Set([
+  "gmail.com", "googlemail.com", "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "t-online.de",
+  "outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com", "live.de", "yahoo.com",
+  "yahoo.de", "icloud.com", "me.com", "aol.com", "mail.com", "posteo.de", "mailbox.org", "freenet.de",
+]);
+
+export function trialKeyForEmail(email: string): string {
+  const lower = email.trim().toLowerCase();
+  const [, domain = ""] = lower.split("@");
+  return FREE_EMAIL_DOMAINS.has(domain) ? `email:${lower}` : `domain:${domain}`;
+}

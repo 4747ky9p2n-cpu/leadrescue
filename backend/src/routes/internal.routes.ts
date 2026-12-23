@@ -11,6 +11,7 @@ import { env } from "../config/env.js";
 import { forbidden } from "../lib/errors.js";
 import { parseBody } from "../lib/validation.js";
 import { processDueRuns } from "../lib/automation.js";
+import { syncDueGoogleIntegrations } from "../lib/google.js";
 
 const router = Router();
 
@@ -27,6 +28,8 @@ router.post("/cron", async (req, res) => {
   }
 
   const runs = await processDueRuns();
+  // Connected Gmail accounts: pick up new customer e-mails and summarize them.
+  const google = await syncDueGoogleIntegrations();
 
   // Housekeeping: remove expired auth artifacts so the tables stay small.
   const now = new Date();
@@ -40,7 +43,7 @@ router.post("/cron", async (req, res) => {
   });
   await prisma.webhookEvent.deleteMany({ where: { receivedAt: { lt: thirtyDaysAgo } } });
 
-  res.json({ data: runs });
+  res.json({ data: runs, meta: { google } });
 });
 
 /** Lets an operator trigger due runs by hand (same secret). */

@@ -49,6 +49,15 @@ export function BillingPage() {
     void load();
   }, [load, reloadKey]);
 
+  // Reload the billing data when the free trial ends so the expired notice appears automatically.
+  useEffect(() => {
+    if (!info?.trialActive || !info.trialEndsAt) return;
+    const remaining = new Date(info.trialEndsAt).getTime() - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setReloadKey((key) => key + 1), remaining + 1500);
+    return () => window.clearTimeout(timer);
+  }, [info?.trialActive, info?.trialEndsAt]);
+
   const isOwner = user?.role === "owner";
 
   const openCheckout = async (plan: BillingPlanId) => {
