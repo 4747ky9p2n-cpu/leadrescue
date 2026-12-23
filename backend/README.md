@@ -53,7 +53,9 @@ Team: `GET /team`, `PATCH /team/:id` (role `admin` or `employee`, owner only; ne
 `GET /team/invites`, `POST /team/invites` (owner/admin; only owner may invite admins), `DELETE /team/invites/:id`
 
 Settings: `GET /settings/company`, `PATCH /settings/company` (owner/admin; includes `forwardingNumber`), `GET /settings/phones`,
-`GET /settings/notifications`, `PATCH /settings/notifications` (owner/admin, stored in `organizations.notificationPrefs`)
+`GET /settings/notifications`, `PATCH /settings/notifications` (owner/admin, stored in `organizations.notificationPrefs`),
+`GET /settings/export` (owner; full JSON export without password hashes/tokens), `DELETE /settings/organization`
+(owner; body `confirmName` + `password`; soft-delete with 30-day recovery, access ends immediately)
 
 Automations: `GET /automations`, `PATCH /automations/:id` (owner/admin: template, delay 0–300 s, daily limit per number,
 quiet hours, working-hours switch, enabled)
@@ -132,3 +134,6 @@ The backend runs as a Vercel project (`missedlead-api` in team `missedlead`) fro
 - `npm run test:readonly` – starts its own backend on port 4199 with `NODE_ENV=production` defaults and checks read-only demo data and closed registration (needs local Postgres with seeded demo data)
 - `npm run test:telephony` – starts its own backend on port 4198 with a local mock Twilio API and checks webhooks, signatures, idempotency, STOP, rate limit, quiet hours, delay and manual SMS (needs local Postgres; no real SMS is sent)
 - `npm run invite:create -- --email … --org …` – organization invite link; `npm run phone:connect -- --email … --number …` – connect a Twilio number
+- `npm run db:purge -- --days 30` – permanently removes organizations soft-deleted more than N days ago and old auth rows
+- CI: `.github/workflows/ci.yml` runs both typechecks, both builds and all three API tests against PostgreSQL on every push
+- Privacy and retention: see [../docs/DSGVO.md](../docs/DSGVO.md). Request logs contain method, path, status and duration only.

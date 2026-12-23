@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { authenticate, assertAuthenticated, requireRole, responseMeta } from "../middleware/auth.js";
@@ -180,6 +181,122 @@ router.patch("/notifications", requireRole("owner", "admin"), async (req, res) =
     return updated;
   });
   res.json({ data: readPrefs(org.notificationPrefs), meta: responseMeta(req) });
+});
+
+/* --------------------------- Data and privacy ---------------------------- */
+
+/** Full data export of the organization (GDPR Art. 15/20). Owner only; never includes password hashes or tokens. */
+router.get("/export", requireRole("owner"), async (req, res) => {
+  const auth = assertAuthenticated(req);
+  const orgId = auth.organizationId;
+  const [
+    organization,
+    users,
+    leads,
+    calls,
+    messages,
+    notes,
+    templates,
+    automations,
+    automationRuns,
+    phoneNumbers,
+    excludedNumbers,
+    notifications,
+    activityLogs,
+    subscription,
+    usageCounters,
+    invites,
+  ] = await Promise.all([
+    prisma.organization.findUniqueOrThrow({ where: { id: orgId } }),
+    prisma.user.findMany({
+      where: { organizationId: orgId },
+      select: { id: true, name: true, email: true, role: true, isActive: true, emailVerified: true, createdAt: true, updatedAt: true },
+    }),
+    prisma.lead.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: "asc" } }),
+    prisma.call.findMany({ where: { organizationId: orgId }, orderBy: { startedAt: "asc" } }),
+    prisma.message.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: "asc" } }),
+    prisma.leadNote.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: "asc" } }),
+    prisma.messageTemplate.findMany({ where: { organizationId: orgId } }),
+    prisma.automation.findMany({ where: { organizationId: orgId } }),
+    prisma.automationRun.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: "asc" } }),
+    prisma.phoneNumber.findMany({ where: { organizationId: orgId } }),
+    prisma.excludedNumber.findMany({ where: { organizationId: orgId } }),
+    prisma.notification.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: "asc" } }),
+    prisma.activityLog.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: "asc" } }),
+    prisma.subscription.findUnique({ where: { organizationId: orgId } }),
+    prisma.usageCounter.findMany({ where: { organizationId: orgId } }),
+    prisma.invite.findMany({
+      where: { organizationId: orgId },
+      select: { id: true, email: true, role: true, expiresAt: true, acceptedAt: true, revokedAt: true, createdAt: true },
+    }),
+  ]);
+
+  const exportedAt = new Date().toISOString();
+  res.setHeader("Content-Disposition", `attachment; filename="missedlead-export-${exportedAt.slice(0, 10)}.json"`);
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    data: {
+      format: "missedlead-export-v1",
+      exportedAt,
+      organization,
+      users,
+      leads,
+      calls,
+      messages,
+      notes,
+      templates,
+      automations,
+      automationRuns,
+      phoneNumbers,
+      excludedNumbers,
+      notifications,
+      activityLogs,
+      subscription,
+      usageCounters,
+      invites,
+    },
+    meta: responseMeta(req),
+  });
+});
+
+/**
+ * Deletion request (GDPR Art. 17): owner confirms with organization name and password.
+ * Access ends immediately; data is kept for a 30-day recovery window and then removed
+ * permanently by `npm run db:purge`.
+ */
+router.delete("/organization", requireRole("owner"), async (req, res) => {
+  const auth = assertAuthenticated(req);
+  const body = parseBody(
+    z.object({ confirmName: z.string().trim().min(1).max(200), password: z.string().min(1).max(200) }),
+    req.body,
+  );
+  const [organization, owner] = await Promise.all([
+    prisma.organization.findUniqueOrThrow({ where: { id: auth.organizationId } }),
+    prisma.user.findUniqueOrThrow({ where: { id: auth.id } }),
+  ]);
+  if (body.confirmName !== organization.name) throw badRequest("The organization name does not match.");
+  const passwordOk = await bcrypt.compare(body.password, owner.passwordHash);
+  if (!passwordOk) throw badRequest("Password is not correct.");
+
+  const now = new Date();
+  await prisma.$transaction(async (tx) => {
+    await tx.organization.update({ where: { id: organization.id }, data: { deletedAt: now } });
+    await tx.user.updateMany({ where: { organizationId: organization.id }, data: { isActive: false } });
+    await tx.session.updateMany({ where: { organizationId: organization.id, revokedAt: null }, data: { revokedAt: now } });
+    await tx.invite.updateMany({
+      where: { organizationId: organization.id, acceptedAt: null, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    await tx.phoneNumber.updateMany({ where: { organizationId: organization.id }, data: { active: false } });
+    await logActivity(tx, {
+      organizationId: organization.id,
+      userId: auth.id,
+      action: "organization.deleted",
+      entityType: "organization",
+      entityId: organization.id,
+    });
+  });
+  res.status(204).end();
 });
 
 export default router;

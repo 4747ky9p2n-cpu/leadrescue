@@ -20,7 +20,8 @@
     "db:local": "tsx scripts/dev-db.ts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "db:purge": "tsx scripts/purge.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

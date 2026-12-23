@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (typecheck, build, API tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: missedlead
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/missedlead?schema=public
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789abcdef
+      PORT: "4100"
+      CORS_ORIGIN: http://localhost:3000
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Prepare database
+        run: |
+          npx prisma generate
+          npx prisma db push --skip-generate
+          npm run db:seed -- --reset
+      - name: Typecheck and build
+        run: |
+          npm run typecheck
+          npm run build
+      - name: Start backend and run API tests
+        run: |
+          nohup npx tsx src/index.ts > /tmp/backend.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:4100/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          npm run test:smoke
+          npm run test:readonly
+          npm run test:telephony
+      - name: Show backend log on failure
+        if: failure()
+        run: cat /tmp/backend.log
+
+  web:
+    name: Web (typecheck, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck and build
+        run: |
+          npm run typecheck
+          npm run build

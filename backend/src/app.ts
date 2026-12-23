@@ -13,6 +13,7 @@ import automationsRoutes from "./routes/automations.routes.js";
 import internalRoutes from "./routes/internal.routes.js";
 import twilioWebhookRoutes from "./routes/webhooks.routes.js";
 import { securityHeaders } from "./middleware/headers.js";
+import { requestLog } from "./middleware/request-log.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 
 export function createApp() {
@@ -21,6 +22,7 @@ export function createApp() {
   app.set("trust proxy", 1);
 
   app.use(securityHeaders);
+  app.use(requestLog);
   app.use(
     cors({
       origin: env.corsOrigins,
